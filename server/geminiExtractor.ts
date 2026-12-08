@@ -276,7 +276,7 @@ export async function extractWithGeminiOrFallback(
 
     const invokeOnce = async () => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new Error('Gemini extraction timeout (15s)')), 15_000);
+      const timer = setTimeout(() => controller.abort(new Error('Gemini extraction timeout (28s)')), 28_000);
       try {
         return await ai.models.generateContent({
           model,
@@ -325,7 +325,7 @@ export async function extractWithGeminiOrFallback(
       : /429|RESOURCE_EXHAUSTED/i.test(rawMsg)
         ? 'Gemini rate limit reached (HTTP 429)'
         : /timeout|abort/i.test(rawMsg)
-          ? 'Gemini response timed out (15s)'
+          ? 'Gemini response timed out (28s)'
           : err instanceof z.ZodError || err instanceof SyntaxError
             ? 'Gemini returned malformed structured JSON'
             : 'Gemini API unavailable';

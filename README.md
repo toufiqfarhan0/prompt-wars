@@ -4,6 +4,8 @@ Critical emergencies rarely arrive as clean JSON. Caregivers send frantic voice 
 
 **Relay** is a Gemini-powered multimodal triage and verification workbench built for **PromptWars x Hoollow 1.0**. Drop messy text, live voice dictation, photos, audio clips, or telemetry feeds into one interface and convert them into structured, verified, life-saving actions, an **HL7 FHIR R4 Bundle**, an **OASIS CAP v1.2 Emergency Alert**, and a source-grounded **Provenance Trace** — guarded by a deterministic safety gate that catches lethal contradictions before an action is ever marked safe.
 
+Live Cloud Run deployment: [relay-triage-bridge-831176166570.asia-south1.run.app](https://relay-triage-bridge-831176166570.asia-south1.run.app) · Health check: [`/api/health`](https://relay-triage-bridge-831176166570.asia-south1.run.app/api/health)
+
 ## Table of contents
 
 - [Chosen vertical](#chosen-vertical)
@@ -62,7 +64,7 @@ Mobile 390px layout (zero horizontal overflow, 44px minimum touch targets):
 
 Relay separates **probabilistic multimodal parsing** from **deterministic safety verification**:
 
-1. **Stage 1 — Multimodal Schema Extraction (`server/geminiExtractor.ts`):** When a `GEMINI_API_KEY` is configured (server environment or session BYOK header `x-gemini-api-key`), Relay invokes `@google/genai` (`gemini-3.5-flash-lite`) with `responseMimeType: "application/json"`, a strict `responseSchema`, multimodal `inlineData` parts for images/audio/PDFs, a 15-second `AbortController` timeout, and one transient 503/429 retry. Every response is validated with Zod (`extractedSignalBundleSchema`) before entering the safety gate. When no key is supplied or Gemini is unreachable, Relay runs `src/core/fallbackExtractor.ts` and labels the engine mode honestly as `deterministic-fallback`.
+1. **Stage 1 — Multimodal Schema Extraction (`server/geminiExtractor.ts`):** When a `GEMINI_API_KEY` is configured (server environment or session BYOK header `x-gemini-api-key`), Relay invokes `@google/genai` (`gemini-3.5-flash-lite`) with `responseMimeType: "application/json"`, a strict `responseSchema`, multimodal `inlineData` parts for images/audio/PDFs, a 28-second `AbortController` timeout, and one transient 503/429 retry. Every response is validated with Zod (`extractedSignalBundleSchema`) before entering the safety gate. When no key is supplied or Gemini is unreachable, Relay runs `src/core/fallbackExtractor.ts` and labels the engine mode honestly as `deterministic-fallback`.
 2. **Stage 2 — Deterministic Safety & Contradiction Gate (`src/core/safetyGate.ts`):** A pure, zero-I/O TypeScript verification engine evaluates extracted facts against clinical, physiological, and route-safety invariants. It partitions candidate directives into strictly disjoint `verifiedActions` and `blockedActions`, escalates priority to `P1_CRITICAL` whenever a blocker or critical vital breach exists, and injects mandatory remediation actions.
 3. **Stage 3 — Complex System Compilers (`src/core/adapters.ts`):** Deterministically compiles the verified output into standards-compliant **HL7 FHIR R4** (`Bundle` with `Patient`, `AllergyIntolerance`, `MedicationStatement`, `Condition`, `Observation` including LOINC `8867-4` heart rate, `DetectedIssue`, stopped `MedicationRequest`, and `Task` entries), **OASIS CAP v1.2** XML/JSON (`Restricted` scope for medical PHI, `Public` scope for civic/disaster alerts), and a spoken responder script.
 
