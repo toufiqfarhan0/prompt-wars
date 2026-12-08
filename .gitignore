@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+coverage/
+
+# Environment and secrets
+.env
+.env.local
+.env.*.local
+
+# 100x local run state (keep verify/ tracked)
+.100x/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
