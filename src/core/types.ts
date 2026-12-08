@@ -12,7 +12,7 @@ export type VerificationStatus =
   | 'CONTRADICTION_DETECTED'
   | 'NEEDS_HUMAN_CHECK';
 
-export type EngineMode = 'gemini-2.5-flash' | 'deterministic-fallback';
+export type EngineMode = 'deterministic-fallback' | (string & {});
 
 export type ActionRole = 'CLINICIAN' | 'EMS' | 'DISPATCH' | 'CITIZEN';
 

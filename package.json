@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "lint": "eslint src server",
     "test": "vitest run",
-    "verify:properties": "node verify/check.mjs"
+    "verify:properties": "node --experimental-strip-types verify/check.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",

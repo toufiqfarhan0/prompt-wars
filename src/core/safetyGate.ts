@@ -39,6 +39,8 @@ const ANTICOAGULANT_CLASS = ['warfarin', 'coumadin', 'apixaban', 'rivaroxaban', 
 
 const TERATOGEN_CLASS = ['lisinopril', 'enalapril', 'ramipril', 'warfarin', 'isotretinoin', 'methotrexate'];
 
+const CORRIDOR_TYPE_WORDS = ['underpass', 'flyover', 'highway', 'bridge', 'tunnel'] as const;
+
 function normalizeToken(value: string): string {
   return value.trim().toLowerCase();
 }
@@ -46,6 +48,29 @@ function normalizeToken(value: string): string {
 function matchesClass(item: string, vocab: readonly string[]): boolean {
   const norm = normalizeToken(item);
   return vocab.some((term) => norm.includes(term));
+}
+
+function extractOrderMatchKeys(order: string): string[] {
+  const norm = normalizeToken(order);
+  const keys = new Set<string>([norm]);
+  // Add base drug stem (strip dosage units like "500mg", "625 mg", "iv", "bd") so dosage-omitted actions still block
+  const stem = norm
+    .replace(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu)\b/gi, '')
+    .replace(/\b(?:iv|po|im|bd|od|tid|qid|prn|sos|daily|stat)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (stem.length >= 4) keys.add(stem);
+  for (const token of stem.split(/[^a-z0-9]+/)) {
+    if (token.length >= 5) keys.add(token);
+  }
+  for (const vocab of [PENICILLIN_CLASS, SULFA_CLASS, NSAID_CLASS, ANTICOAGULANT_CLASS, TERATOGEN_CLASS]) {
+    if (matchesClass(norm, vocab)) {
+      for (const term of vocab) {
+        if (norm.includes(term) && term.length >= 4) keys.add(term);
+      }
+    }
+  }
+  return Array.from(keys);
 }
 
 function corridorTokens(corridor: string): string[] {
@@ -58,6 +83,14 @@ function corridorsOverlap(a: string, b: string): boolean {
   const normA = normalizeToken(a);
   const normB = normalizeToken(b);
   if (!normA || !normB) return false;
+
+  // Distinguish elevated flyover vs submerged underpass/tunnel/bridge at the same intersection
+  const typesA = CORRIDOR_TYPE_WORDS.filter((w) => normA.includes(w));
+  const typesB = CORRIDOR_TYPE_WORDS.filter((w) => normB.includes(w));
+  if (typesA.length > 0 && typesB.length > 0 && !typesA.some((t) => typesB.includes(t))) {
+    return false;
+  }
+
   if (normA.includes(normB) || normB.includes(normA)) return true;
   const tokensA = corridorTokens(a);
   const tokensB = new Set(corridorTokens(b));
@@ -66,10 +99,15 @@ function corridorsOverlap(a: string, b: string): boolean {
 }
 
 export function assertValidSignalBundle(bundle: SignalBundle): void {
+  const attachmentTextLen = (bundle.attachments ?? []).reduce(
+    (sum, att) => sum + (att.extractedText?.trim().length ?? 0),
+    0
+  );
   const combinedLength =
     (bundle.rawText?.trim().length ?? 0) +
     (bundle.voiceTranscript?.trim().length ?? 0) +
-    (bundle.telemetryFeed?.trim().length ?? 0);
+    (bundle.telemetryFeed?.trim().length ?? 0) +
+    attachmentTextLen;
 
   if (combinedLength === 0 && (!bundle.attachments || bundle.attachments.length === 0)) {
     throw new SignalValidationError(
@@ -97,8 +135,14 @@ export function evaluateSafetyGate(
 ): VerificationResult {
   const findings: SafetyFinding[] = [];
   const needsConfirmation = new Set<string>(extracted.missingCriticalFields);
-  const blockedOrderPatterns: string[] = [];
+  const blockedOrderPatterns = new Set<string>();
   const blockedCorridors: string[] = [];
+
+  const addBlockedOrder = (drug: string) => {
+    for (const key of extractOrderMatchKeys(drug)) {
+      blockedOrderPatterns.add(key);
+    }
+  };
 
   // 1. Drug-Allergy Cross-Check
   for (const allergy of extracted.allergies) {
@@ -109,7 +153,7 @@ export function evaluateSafetyGate(
       const directMatch = normalizeToken(allergy) === normalizeToken(order);
 
       if (pcnConflict || sulfaConflict || nsaidConflict || directMatch) {
-        blockedOrderPatterns.push(normalizeToken(order));
+        addBlockedOrder(order);
         findings.push({
           id: `FIND-ALLERGY-${findings.length + 1}`,
           code: 'DRUG_ALLERGY_CONFLICT',
@@ -124,31 +168,30 @@ export function evaluateSafetyGate(
     }
   }
 
-  // 2. Anticoagulant + NSAID Bleed Risk
-  const activeAnticoagulants = [...extracted.activeMedications, ...extracted.proposedOrders].filter((m) =>
-    matchesClass(m, ANTICOAGULANT_CLASS)
-  );
-  const proposedNsaids = [...extracted.proposedOrders, ...extracted.activeMedications].filter((m) =>
-    matchesClass(m, NSAID_CLASS)
-  );
-  const hasBleedCondition = extracted.conditions.some((c) =>
-    /bleed|hemorrhage|ulcer|melena/i.test(c)
-  );
+  // 2. Bidirectional Anticoagulant + NSAID Bleed Risk
+  const proposedCoags = extracted.proposedOrders.filter((m) => matchesClass(m, ANTICOAGULANT_CLASS));
+  const proposedNsaids = extracted.proposedOrders.filter((m) => matchesClass(m, NSAID_CLASS));
+  const activeCoags = extracted.activeMedications.filter((m) => matchesClass(m, ANTICOAGULANT_CLASS));
+  const activeNsaids = extracted.activeMedications.filter((m) => matchesClass(m, NSAID_CLASS));
+  const hasBleedCondition = extracted.conditions.some((c) => /bleed|hemorrhage|ulcer|melena/i.test(c));
 
-  if (activeAnticoagulants.length > 0 && proposedNsaids.length > 0) {
-    const coag = activeAnticoagulants[0];
-    const nsaid = proposedNsaids[0];
-    if (extracted.proposedOrders.some((o) => matchesClass(o, NSAID_CLASS))) {
-      blockedOrderPatterns.push(normalizeToken(nsaid));
-    }
+  const allCoags = [...proposedCoags, ...activeCoags];
+  const allNsaids = [...proposedNsaids, ...activeNsaids];
+
+  if (allCoags.length > 0 && allNsaids.length > 0) {
+    const coag = allCoags[0];
+    const nsaid = allNsaids[0];
+    for (const pNsaid of proposedNsaids) addBlockedOrder(pNsaid);
+    for (const pCoag of proposedCoags) addBlockedOrder(pCoag);
+
     findings.push({
       id: `FIND-BLEED-${findings.length + 1}`,
       code: 'DRUG_INTERACTION_BLEED_RISK',
       severity: hasBleedCondition ? 'BLOCKER' : 'WARNING',
       title: `Major hemorrhage interaction: ${nsaid} + ${coag}`,
-      rationale: `Concurrent ${nsaid} with anticoagulant ${coag} elevates acute gastrointestinal and intracranial bleeding risk.`,
+      rationale: `Concurrent ${nsaid} with anticoagulant ${coag} elevates acute bleeding risk.`,
       conflictingItems: [nsaid, coag],
-      remediation: `Escalate to physician before administering ${nsaid}; verify INR/coagulation panel.`,
+      remediation: `Hold ${proposedCoags.length > 0 ? coag : nsaid} until a physician reviews the coagulation panel.`,
       sourceRef: `med:${coag} + med:${nsaid}`,
     });
   }
@@ -161,7 +204,7 @@ export function evaluateSafetyGate(
   if (isPregnant) {
     for (const med of [...extracted.proposedOrders, ...extracted.activeMedications]) {
       if (matchesClass(med, TERATOGEN_CLASS)) {
-        blockedOrderPatterns.push(normalizeToken(med));
+        addBlockedOrder(med);
         findings.push({
           id: `FIND-PREG-${findings.length + 1}`,
           code: 'PREGNANCY_TERATOGEN_CONFLICT',
@@ -177,42 +220,46 @@ export function evaluateSafetyGate(
   }
 
   // 4. Renal / Contrast + Metformin Check
-  const hasRenalOrContrast = extracted.conditions.some((c) =>
-    /renal|kidney|ckd|contrast|egfr/i.test(c)
-  );
+  const hasRenalOrContrast = extracted.conditions.some((c) => /renal|kidney|ckd|contrast|egfr/i.test(c));
   const metforminMed = [...extracted.proposedOrders, ...extracted.activeMedications].find((m) =>
     /metformin/i.test(m)
   );
   if (hasRenalOrContrast && metforminMed) {
+    if (extracted.proposedOrders.some((m) => /metformin/i.test(m))) {
+      addBlockedOrder(metforminMed);
+    }
     findings.push({
       id: `FIND-RENAL-${findings.length + 1}`,
       code: 'RENAL_METFORMIN_CONTRAINDICATION',
       severity: 'WARNING',
-      title: `Hold Metformin for renal/contrast safety`,
-      rationale: `Metformin combined with renal impairment or iodinated contrast risks lactic acidosis.`,
+      title: 'Hold Metformin for renal/contrast safety',
+      rationale: 'Metformin combined with renal impairment or iodinated contrast risks lactic acidosis.',
       conflictingItems: [metforminMed, 'Renal impairment / Contrast'],
-      remediation: `Hold Metformin 48h and check serum creatinine / eGFR prior to restart.`,
+      remediation: 'Hold Metformin 48h and check serum creatinine before restarting.',
       sourceRef: `renal + med:${metforminMed}`,
     });
   }
 
-  // 5. Pediatric Weight Verification Gate
+  // 5. Pediatric Weight Verification Gate (blocks unweighed pediatric dosing orders)
   if (
     extracted.vitals.ageYears !== undefined &&
     extracted.vitals.ageYears < 12 &&
     extracted.vitals.weightKg === undefined &&
     extracted.proposedOrders.length > 0
   ) {
+    for (const order of extracted.proposedOrders) {
+      addBlockedOrder(order);
+    }
     const msg = 'Pediatric patient weight (kg) missing for weight-based medication dosing';
     needsConfirmation.add(msg);
     findings.push({
       id: `FIND-PED-${findings.length + 1}`,
       code: 'PEDIATRIC_WEIGHT_MISSING',
-      severity: 'WARNING',
-      title: 'Pediatric dosing weight unverified',
+      severity: 'BLOCKER',
+      title: 'Pediatric dosing blocked pending weight (kg)',
       rationale: msg,
       conflictingItems: [`Age ${extracted.vitals.ageYears}y`, 'Missing weight (kg)'],
-      remediation: 'Obtain measured patient weight in kg before administering any proposed order.',
+      remediation: 'Obtain measured patient weight in kg before administering any proposed pediatric medication.',
       sourceRef: 'vitals:ageYears without weightKg',
     });
   }
@@ -254,7 +301,8 @@ export function evaluateSafetyGate(
         title: `Active lot/contamination hazard: ${hazard.type}`,
         rationale: `Input matches active hazard/recall signal at ${hazard.corridor}: ${hazard.sourceExcerpt}`,
         conflictingItems: [hazard.type, hazard.corridor],
-        remediation: 'Quarantine product immediately, stop consumption, and escalate to poison control / civic authority.',
+        remediation:
+          'Quarantine product immediately, stop consumption, and escalate to poison control / civic authority.',
         sourceRef: hazard.sourceExcerpt,
       });
     }
@@ -269,7 +317,8 @@ export function evaluateSafetyGate(
         title: `Uncorroborated field claim: ${hazard.type}`,
         rationale: `Single-source report near "${hazard.corridor}" lacks sensor/telemetry confirmation.`,
         conflictingItems: [hazard.type, 'No telemetry corroboration'],
-        remediation: 'Dispatch reconnaissance / verify against traffic camera or municipal telemetry before public broadcast.',
+        remediation:
+          'Dispatch reconnaissance / verify against traffic camera or municipal telemetry before public broadcast.',
         sourceRef: hazard.sourceExcerpt,
       });
     }
@@ -295,16 +344,22 @@ export function evaluateSafetyGate(
   const verifiedActions: VerifiedAction[] = [];
   const blockedActions: VerifiedAction[] = [];
   const seenIds = new Set<string>();
+  const blockedOrderList = Array.from(blockedOrderPatterns);
 
   for (const candidate of extracted.candidateActions) {
-    const id = seenIds.has(candidate.id) ? `${candidate.id}-${verifiedActions.length + blockedActions.length}` : candidate.id;
+    const id = seenIds.has(candidate.id)
+      ? `${candidate.id}-${verifiedActions.length + blockedActions.length}`
+      : candidate.id;
     seenIds.add(id);
 
     const hay = normalizeToken(`${candidate.title} ${candidate.detail}`);
-    const orderBlocked = blockedOrderPatterns.some((pat) => pat.length >= 4 && hay.includes(pat));
+    const isMitigation = /\b(?:avoid|bypass|reroute|halt|hold|stop|discontinue|block)\b/i.test(hay);
+    const orderBlocked =
+      !isMitigation && blockedOrderList.some((pat) => pat.length >= 4 && hay.includes(pat));
     const routeBlocked =
+      !isMitigation &&
       blockedCorridors.some((cor) => corridorsOverlap(hay, cor)) &&
-      !/avoid|bypass|reroute|block|close|halt|alternative/i.test(hay);
+      /\b(?:via|route|dispatch|send|take|drive|use)\b/i.test(hay);
 
     if (orderBlocked || routeBlocked) {
       blockedActions.push({
@@ -334,7 +389,7 @@ export function evaluateSafetyGate(
     }
   }
 
-  // Inject mandatory remediation actions for every blocker finding if not already present
+  // Inject mandatory remediation actions for every blocker finding
   for (const finding of findings) {
     if (finding.severity === 'BLOCKER') {
       const remId = `ACT-REM-${finding.id}`;

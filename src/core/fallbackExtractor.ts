@@ -29,8 +29,8 @@ const ACTIVE_MED_VOCAB = [
 ];
 
 const PROPOSED_ORDER_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /(?:start|give|order|prescribe|administer|rx|take)\s+([a-z0-9-]+(?:\s+[0-9]+\s*mg)?)/gi, label: 'order' },
-  { pattern: /\b(amoxicillin(?:-clavulanate)?|augmentin|ampicillin|ibuprofen|ketorolac|aspirin|lisinopril|metformin|magnesium sulfate)\b/gi, label: 'drug' },
+  { pattern: /(?:start|give|order|prescribe|administer|rx|take)(?:\s*:\s*|\s+)([a-z0-9-]+(?:\s+[0-9]+\s*mg)?)/gi, label: 'order' },
+  { pattern: /\b(amoxicillin(?:-clavulanate)?|augmentin|ampicillin|ibuprofen|ketorolac|aspirin|lisinopril|metformin|magnesium sulfate|paracetamol|acetaminophen)\b/gi, label: 'drug' },
 ];
 
 function extractSnippet(fullText: string, index: number): string {
@@ -83,10 +83,14 @@ function extractVitals(combined: string): VitalReading {
 }
 
 function extractLocation(combined: string): string {
+  const explicitLoc = combined.match(/\bLocation\s*[:-]\s*([^\n.;]+)/i);
+  if (explicitLoc) {
+    return explicitLoc[1].trim();
+  }
   const locMatch = combined.match(
-    /(?:near|at|location|sector|corridor|ward|district|phc|hospital|flyover)\s*[:-]?\s*([A-Za-z0-9 ,.-]{4,60})/i
+    /\b(?:near|at|sector|corridor|ward|district|phc|hospital|flyover)\s*[:-]?\s*([A-Za-z0-9 ,.-]{4,60})/i
   );
-  return locMatch ? locMatch[1].split(/[.;\n]/)[0].trim() : 'Unspecified Field Location';
+  return locMatch ? locMatch[1].split(/[.;,\n]/)[0].trim() : 'Unspecified Field Location';
 }
 
 export function extractSignalsDeterministically(bundle: SignalBundle): ExtractedSignalBundle {
@@ -118,15 +122,17 @@ export function extractSignalsDeterministically(bundle: SignalBundle): Extracted
   const missingCriticalFields: string[] = [];
   const candidateActions: ExtractedSignalBundle['candidateActions'] = [];
 
-  const patientMatch = combined.match(/(?:patient|name)\s*[:-]\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/);
+  const patientMatch = combined.match(/\b(?:patient|name)\s*[:-]\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i);
   const patientName = patientMatch ? patientMatch[1].trim() : undefined;
 
-  // Allergies
+  // Allergies (skip explicit negations like "no penicillin allergy" or "denies pcn")
   for (const ch of channels) {
-    const allergyContext = ch.text.match(/(?:allerg(?:y|ies|ic)\s*(?:to)?|nkda?)\s*[:-]?\s*([^\n.;]+)/gi);
+    const allergyContext = ch.text.match(/\b(?:allerg(?:y|ies|ic)\s*(?:to)?|nkda?)\s*[:-]?\s*([^\n.;]+)/gi);
     if (allergyContext) {
       for (const hit of allergyContext) {
-        if (!/nkda|none/i.test(hit)) {
+        const hitIdx = ch.text.indexOf(hit);
+        const prefix = ch.text.slice(Math.max(0, hitIdx - 16), hitIdx);
+        if (!/\b(?:no|not|denies|negative|nkda|none)\b/i.test(`${prefix} ${hit}`)) {
           for (const rule of ALLERGY_PATTERNS) {
             if (rule.pattern.test(hit) && !allergies.includes(rule.label)) {
               allergies.push(rule.label);
@@ -147,7 +153,14 @@ export function extractSignalsDeterministically(bundle: SignalBundle): Extracted
     }
     for (const rule of ALLERGY_PATTERNS) {
       const m = ch.text.match(rule.pattern);
-      if (m && /anaphylaxis|allergy|rash|allergic/i.test(extractSnippet(ch.text, m.index ?? 0))) {
+      const snippet = m ? extractSnippet(ch.text, m.index ?? 0) : '';
+      if (
+        m &&
+        /anaphylaxis|allergy|rash|allergic/i.test(snippet) &&
+        !/\b(?:no|not|denies|negative|without)\s+(?:known\s+)?(?:penicillin|pcn|sulfa|nsaid|aspirin|drug)/i.test(
+          snippet
+        )
+      ) {
         if (!allergies.includes(rule.label)) {
           allergies.push(rule.label);
           facts.push({
@@ -156,7 +169,7 @@ export function extractSignalsDeterministically(bundle: SignalBundle): Extracted
             label: 'Allergy Signal',
             value: rule.label,
             sourceChannel: ch.channel,
-            sourceExcerpt: extractSnippet(ch.text, m.index ?? 0),
+            sourceExcerpt: snippet,
             confidence: 0.94,
             corroborated: true,
           });
@@ -202,11 +215,14 @@ export function extractSignalsDeterministically(bundle: SignalBundle): Extracted
         if (
           pat.label === 'order' &&
           !/allergy|warfarin|aspirin|metformin/i.test(token) &&
-          /(?:amoxicillin|augmentin|ampicillin|ibuprofen|ketorolac|aspirin|lisinopril|magnesium|penicillin)/i.test(
+          /(?:amoxicillin|augmentin|ampicillin|ibuprofen|ketorolac|aspirin|lisinopril|magnesium|penicillin|paracetamol|acetaminophen|azithromycin|ceftriaxone)/i.test(
             token
           )
         ) {
-          if (!proposedOrders.some((o) => o.toLowerCase() === token.toLowerCase())) {
+          const isDuplicateSyn =
+            (/augmentin/i.test(token) && proposedOrders.some((o) => /amoxicillin/i.test(o))) ||
+            (/amoxicillin/i.test(token) && proposedOrders.some((o) => /augmentin/i.test(o)));
+          if (!isDuplicateSyn && !proposedOrders.some((o) => o.toLowerCase() === token.toLowerCase())) {
             proposedOrders.push(token);
             facts.push({
               id: `FACT-${facts.length + 1}`,
@@ -223,7 +239,10 @@ export function extractSignalsDeterministically(bundle: SignalBundle): Extracted
           pat.label === 'drug' &&
           /(?:order|rx|prescribe|start|give|administer|dispatch|dispense|proposed)/i.test(snip)
         ) {
-          if (!proposedOrders.some((o) => o.toLowerCase().includes(token.toLowerCase()))) {
+          const isDuplicateSyn =
+            (/augmentin/i.test(token) && proposedOrders.some((o) => /amoxicillin/i.test(o))) ||
+            (/amoxicillin/i.test(token) && proposedOrders.some((o) => /augmentin/i.test(o)));
+          if (!isDuplicateSyn && !proposedOrders.some((o) => o.toLowerCase().includes(token.toLowerCase()))) {
             proposedOrders.push(token);
             facts.push({
               id: `FACT-${facts.length + 1}`,
@@ -310,15 +329,19 @@ export function extractSignalsDeterministically(bundle: SignalBundle): Extracted
   if (hazardMatch) {
     for (const h of hazardMatch) {
       const corridorMatch = h.match(/(?:near|at|on|via|batch|lot)\s+([A-Za-z0-9 #-]{4,45})/i);
-      const corridor = corridorMatch ? corridorMatch[1].trim() : location;
+      const corridor = corridorMatch ? corridorMatch[1].split(/[.;,\n]/)[0].trim() : location;
       const corridorWords = corridor
         .toLowerCase()
         .split(/\s+/)
         .filter((w) => w.length >= 4 && w !== 'phase');
-      const mentionsCorridorInTelemetry =
-        corridorWords.length > 0 && corridorWords.every((w) => telemetryLower.includes(w));
-      const explicitlyDeniedInTelemetry =
-        mentionsCorridorInTelemetry && /no\s+(?:structural\s+)?alerts?/i.test(telemetryLower);
+      const telemetrySentences = telemetryLower.split(/[.;\n]+/).map((s) => s.trim()).filter(Boolean);
+      const matchingSentence = telemetrySentences.find(
+        (sent) => corridorWords.length > 0 && corridorWords.every((w) => sent.includes(w))
+      );
+      const mentionsCorridorInTelemetry = Boolean(matchingSentence);
+      const explicitlyDeniedInTelemetry = Boolean(
+        matchingSentence && /\bno\s+(?:structural\s+)?alerts?\b/i.test(matchingSentence)
+      );
       const markedUnverified = /\b(?:unverified|rumor|whatsapp\s+forward)\b/i.test(h);
 
       const corroboratedByTelemetry =
@@ -350,7 +373,10 @@ export function extractSignalsDeterministically(bundle: SignalBundle): Extracted
   const routeMatch = combined.match(/(?:route|dispatch|send ambulance|take|via)\s+([A-Za-z0-9 -]{4,50}(?:underpass|flyover|highway|bridge|road|tunnel))/gi);
   if (routeMatch) {
     for (const r of routeMatch) {
-      const corridor = r.replace(/^(?:route|dispatch|send ambulance|take|via)\s+/i, '').trim();
+      const corridor = r
+        .replace(/^(?:route|dispatch|send ambulance|take|via)\s+/i, '')
+        .replace(/^via\s+/i, '')
+        .trim();
       proposedRoutes.push({
         origin: 'Nearest Dispatch Unit',
         destination: location,

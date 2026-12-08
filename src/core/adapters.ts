@@ -7,12 +7,22 @@ import type {
 } from './types.js';
 
 function escapeXml(value: string): string {
-  return value
+  // Strip XML 1.0 illegal ASCII control characters before escaping entities
+  // eslint-disable-next-line no-control-regex
+  const clean = value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  return clean
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function toCapDateTime(isoTimestamp: string): string {
+  // OASIS CAP v1.2 XSD dateTime requires explicit numeric timezone offset (+00:00, not Z)
+  const parsed = new Date(isoTimestamp);
+  const safeIso = Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+  return safeIso.replace(/\.\d{3}Z$/, '+00:00').replace(/Z$/, '+00:00');
 }
 
 export function compileFhirR4Bundle(
@@ -21,9 +31,10 @@ export function compileFhirR4Bundle(
 ): FhirR4Bundle {
   const entries: FhirR4Bundle['entry'] = [];
   const patientId = `patient-${result.packetId.toLowerCase()}`;
+  const patientFullUrl = `urn:uuid:${patientId}`;
 
   entries.push({
-    fullUrl: `urn:uuid:${patientId}`,
+    fullUrl: patientFullUrl,
     resource: {
       resourceType: 'Patient',
       id: patientId,
@@ -48,7 +59,7 @@ export function compileFhirR4Bundle(
         },
         criticality: 'high',
         code: { text: allergy },
-        patient: { reference: `Patient/${patientId}` },
+        patient: { reference: patientFullUrl },
       },
     });
   });
@@ -61,7 +72,7 @@ export function compileFhirR4Bundle(
         id: `med-active-${idx + 1}`,
         status: 'active',
         medicationCodeableConcept: { text: med },
-        subject: { reference: `Patient/${patientId}` },
+        subject: { reference: patientFullUrl },
       },
     });
   });
@@ -81,7 +92,7 @@ export function compileFhirR4Bundle(
           ],
         },
         code: { text: cond },
-        subject: { reference: `Patient/${patientId}` },
+        subject: { reference: patientFullUrl },
       },
     });
   });
@@ -94,7 +105,7 @@ export function compileFhirR4Bundle(
         id: 'obs-bp',
         status: 'final',
         code: { text: 'Blood Pressure' },
-        subject: { reference: `Patient/${patientId}` },
+        subject: { reference: patientFullUrl },
         component: [
           {
             code: { text: 'Systolic' },
@@ -117,8 +128,25 @@ export function compileFhirR4Bundle(
         id: 'obs-spo2',
         status: 'final',
         code: { text: 'Oxygen Saturation (SpO2)' },
-        subject: { reference: `Patient/${patientId}` },
+        subject: { reference: patientFullUrl },
         valueQuantity: { value: extracted.vitals.spo2Percent, unit: '%' },
+      },
+    });
+  }
+
+  if (extracted.vitals.heartRateBpm !== undefined) {
+    entries.push({
+      fullUrl: 'urn:uuid:obs-hr',
+      resource: {
+        resourceType: 'Observation',
+        id: 'obs-hr',
+        status: 'final',
+        code: {
+          coding: [{ system: 'http://loinc.org', code: '8867-4', display: 'Heart rate' }],
+          text: 'Heart Rate',
+        },
+        subject: { reference: patientFullUrl },
+        valueQuantity: { value: extracted.vitals.heartRateBpm, unit: 'beats/min' },
       },
     });
   }
@@ -134,7 +162,37 @@ export function compileFhirR4Bundle(
         code: { text: finding.code },
         detail: finding.rationale,
         mitigation: [{ action: { text: finding.remediation } }],
-        patient: { reference: `Patient/${patientId}` },
+        patient: { reference: patientFullUrl },
+      },
+    });
+  });
+
+  result.blockedActions.forEach((blocked, idx) => {
+    entries.push({
+      fullUrl: `urn:uuid:blocked-request-${idx + 1}`,
+      resource: {
+        resourceType: 'MedicationRequest',
+        id: `blocked-request-${idx + 1}`,
+        status: 'stopped',
+        intent: 'proposal',
+        medicationCodeableConcept: { text: blocked.title },
+        subject: { reference: patientFullUrl },
+        statusReason: { text: blocked.blockReason || 'Blocked by Relay safety gate' },
+      },
+    });
+  });
+
+  result.verifiedActions.forEach((action, idx) => {
+    entries.push({
+      fullUrl: `urn:uuid:verified-task-${idx + 1}`,
+      resource: {
+        resourceType: 'Task',
+        id: `verified-task-${idx + 1}`,
+        status: 'requested',
+        intent: 'order',
+        priority: result.severity === 'P1_CRITICAL' ? 'stat' : 'urgent',
+        description: `[${action.role}] ${action.title}: ${action.detail}`,
+        for: { reference: patientFullUrl },
       },
     });
   });
@@ -174,17 +232,22 @@ export function compileOasisCapAlert(
   const certainty: OasisCapAlert['info']['certainty'] =
     result.safetyStatus === 'NEEDS_HUMAN_CHECK' ? 'Possible' : 'Observed';
 
+  const scope: OasisCapAlert['scope'] =
+    extracted.domain === 'medical' || extracted.domain === 'maternal' ? 'Restricted' : 'Public';
+
   const instructionLines = result.verifiedActions
     .slice(0, 4)
     .map((a, i) => `${i + 1}. [${a.role}] ${a.title}: ${a.detail}`);
 
+  const sentFormatted = toCapDateTime(result.generatedAt);
+
   const capAlert: OasisCapAlert = {
     identifier: result.packetId,
     sender: 'relay-triage-bridge@local.dispatch',
-    sent: result.generatedAt,
+    sent: sentFormatted,
     status: 'Actual',
     msgType: 'Alert',
-    scope: 'Public',
+    scope,
     info: {
       category: categoryMap[extracted.domain],
       event: `${extracted.domain.toUpperCase()} ${result.severity}`,
