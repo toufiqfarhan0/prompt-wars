@@ -6,7 +6,7 @@
   --surface: #ffffff;
   --surface-subtle: #f1efe9;
   --border: #dce1e7;
-  --border-strong: #98a2b3;
+  --border-strong: #667085;
   --ink: #111418;
   --ink-muted: #475467;
   --accent: #d92d20;
@@ -29,7 +29,7 @@
   --surface: #132036;
   --surface-subtle: #192a46;
   --border: #253754;
-  --border-strong: #3e5882;
+  --border-strong: #6b88b4;
   --ink: #e8eef8;
   --ink-muted: #9fb2cc;
   --accent: #d4a72c;
@@ -74,6 +74,17 @@ body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.skip-link {
+  position: fixed;
+  left: max(1rem, env(safe-area-inset-left));
+  top: -6rem;
+  z-index: 50;
+}
+
+.skip-link:focus {
+  top: max(1rem, env(safe-area-inset-top));
 }
 
 .font-mono-data {

@@ -1,6 +1,7 @@
 import {
   AlertOctagon,
   AlertTriangle,
+  Check,
   CheckCircle2,
   ClipboardList,
   Printer,
@@ -159,14 +160,14 @@ export function ActionBridge({
           </div>
           <div className="no-print flex items-center gap-2">
             <span
-              className="font-mono-data rounded border px-2 py-0.5 text-[11px]"
+              className="font-mono-data rounded border px-2 py-0.5 text-xs"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
                 color: 'var(--ink-muted)',
               }}
             >
-              {result.engineMode} · {result.metrics.latencyMs}ms
+              {result.engineMode} ({result.metrics.latencyMs}ms)
             </span>
             <button
               type="button"
@@ -199,25 +200,25 @@ export function ActionBridge({
       </div>
 
       {/* Deterministic Gate Counts */}
-      <dl className="tabular-nums mt-4 grid grid-cols-3 gap-2.5 text-center">
-        <div className="rounded border px-3 py-2" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}>
-          <dt className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+      <dl className="tabular-nums mt-4 grid grid-cols-1 gap-2.5 text-center min-[380px]:grid-cols-3">
+        <div className="min-w-0 rounded border px-2.5 py-2" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}>
+          <dt className="break-words text-xs font-medium" style={{ color: 'var(--ink-muted)' }}>
             Verified Actions
           </dt>
           <dd className="font-mono-data mt-0.5 text-lg font-bold" style={{ color: 'var(--verified)' }}>
             {result.metrics.verifiedCount}
           </dd>
         </div>
-        <div className="rounded border px-3 py-2" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}>
-          <dt className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+        <div className="min-w-0 rounded border px-2.5 py-2" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}>
+          <dt className="break-words text-xs font-medium" style={{ color: 'var(--ink-muted)' }}>
             Blocked Unsafe
           </dt>
           <dd className="font-mono-data mt-0.5 text-lg font-bold" style={{ color: 'var(--blocked)' }}>
             {result.metrics.blockedCount}
           </dd>
         </div>
-        <div className="rounded border px-3 py-2" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}>
-          <dt className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+        <div className="min-w-0 rounded border px-2.5 py-2" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}>
+          <dt className="break-words text-xs font-medium" style={{ color: 'var(--ink-muted)' }}>
             Needs Confirmation
           </dt>
           <dd className="font-mono-data mt-0.5 text-lg font-bold" style={{ color: 'var(--caution)' }}>
@@ -258,7 +259,7 @@ export function ActionBridge({
                         {finding.severity}: {finding.title}
                       </span>
                     </span>
-                    <span className="font-mono-data text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                    <span className="font-mono-data max-w-full break-all text-xs" style={{ color: 'var(--ink-muted)' }}>
                       {finding.code}
                     </span>
                   </div>
@@ -292,7 +293,7 @@ export function ActionBridge({
                   color: 'var(--ink-muted)',
                 }}
               >
-                <span className="font-semibold">{blocked.title}</span> — {blocked.blockReason}
+                <span className="font-semibold">{blocked.title}.</span> {blocked.blockReason}
               </li>
             ))}
           </ul>
@@ -307,7 +308,7 @@ export function ActionBridge({
         <ul className="mt-2 space-y-2">
           {result.verifiedActions.map((action) => {
             const done = Boolean(completedIds[action.id]);
-            const checkboxId = `action-check-${action.id}`;
+            const labelId = `action-label-${action.id}`;
             return (
               <li key={action.id}>
                 <div
@@ -317,23 +318,31 @@ export function ActionBridge({
                     borderColor: done ? 'var(--verified-border)' : 'var(--border)',
                   }}
                 >
-                  <input
-                    id={checkboxId}
-                    type="checkbox"
-                    checked={done}
-                    onChange={() => onToggleAction(action.id)}
-                    className="mt-1 h-4 w-4 shrink-0 cursor-pointer"
-                  />
-                  <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={done}
+                    aria-labelledby={labelId}
+                    onClick={() => onToggleAction(action.id)}
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded border transition-colors"
+                    style={{
+                      borderColor: done ? 'var(--verified)' : 'var(--border-strong)',
+                      backgroundColor: done ? 'var(--verified)' : 'var(--surface)',
+                      color: done ? 'var(--surface)' : 'transparent',
+                    }}
+                  >
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <div className="min-w-0 flex-1 pt-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label
-                        htmlFor={checkboxId}
-                        className={`cursor-pointer text-sm font-semibold ${done ? 'line-through' : ''}`}
+                      <span
+                        id={labelId}
+                        className={`text-sm font-semibold ${done ? 'line-through' : ''}`}
                       >
                         {action.title}
-                      </label>
+                      </span>
                       <span
-                        className="font-mono-data inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium"
+                        className="font-mono-data inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-medium"
                         style={{
                           borderColor: 'var(--border)',
                           backgroundColor: 'var(--surface)',

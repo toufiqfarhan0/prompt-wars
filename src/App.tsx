@@ -17,6 +17,13 @@ interface TriageApiResponse {
   fallbackReason?: string;
 }
 
+class ApiHttpError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiHttpError';
+  }
+}
+
 export function App() {
   const [theme, setTheme] = useState<VisualTheme>('daylight');
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(PRESET_SCENARIOS[0].id);
@@ -37,6 +44,9 @@ export function App() {
     }
   });
 
+  const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
@@ -56,6 +66,11 @@ export function App() {
 
   const executeTriage = useCallback(
     async (targetBundle: SignalBundle) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const seq = ++requestSeqRef.current;
+
       setLoading(true);
       setError(null);
       setFallbackReason(undefined);
@@ -72,26 +87,33 @@ export function App() {
           method: 'POST',
           headers,
           body: JSON.stringify(targetBundle),
+          signal: controller.signal,
         });
 
         if (!response.ok) {
           const errBody = (await response.json().catch(() => null)) as { message?: string } | null;
-          throw new Error(errBody?.message || `Verification API returned HTTP ${response.status}`);
+          throw new ApiHttpError(errBody?.message || `Verification API returned HTTP ${response.status}`);
         }
 
         const data = (await response.json()) as TriageApiResponse;
+        if (seq !== requestSeqRef.current) return;
+
         setResult(data.result);
         setPayloads(data.payloads);
         setFallbackReason(data.fallbackReason);
         setCompletedIds({});
       } catch (err) {
-        // If user entered empty bundle, show validation error cleanly instead of falling back
-        if (err instanceof Error && err.name === 'SignalValidationError') {
+        if (seq !== requestSeqRef.current) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+
+        // Surface explicit validation and server HTTP errors cleanly rather than hiding them
+        if (err instanceof ApiHttpError || (err instanceof Error && err.name === 'SignalValidationError')) {
           setError(err.message);
           setLoading(false);
           return;
         }
-        // If backend API is unreachable (e.g. static preview), run pure local safety core
+
+        // Only fall back to in-browser deterministic core when network/API server is unreachable
         try {
           assertValidSignalBundle(targetBundle);
           const start = performance.now();
@@ -109,7 +131,9 @@ export function App() {
           setError(localErr instanceof Error ? localErr.message : 'Unable to evaluate signal bundle.');
         }
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [apiKey]
@@ -131,6 +155,8 @@ export function App() {
   };
 
   const handleClear = () => {
+    abortRef.current?.abort();
+    requestSeqRef.current += 1;
     setActiveScenarioId(null);
     setBundle({
       rawText: '',
@@ -143,6 +169,7 @@ export function App() {
     setError(null);
     setFallbackReason(undefined);
     setCompletedIds({});
+    setLoading(false);
   };
 
   const handleSaveApiKey = (nextKey: string) => {
@@ -160,14 +187,14 @@ export function App() {
 
   const engineBadgeText =
     apiKey.trim().length > 10 || serverGeminiConfigured
-      ? 'Gemini 2.5 Live + Safety Gate'
+      ? 'Gemini 3.5 Live + Safety Gate'
       : 'Deterministic Safety Gate';
 
   return (
     <div className="min-h-screen" style={{ backgroundColor: 'var(--bg)', color: 'var(--ink)' }}>
       <a
         href="#main-workbench"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:px-3 focus:py-2 focus:text-xs focus:font-semibold"
+        className="skip-link inline-flex min-h-[44px] items-center rounded px-3 py-2 text-xs font-semibold"
         style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-ink)' }}
       >
         Skip to triage workbench
@@ -297,7 +324,7 @@ export function App() {
         className="no-print mx-auto max-w-7xl px-4 pb-6 pt-2 text-xs sm:px-6"
         style={{ color: 'var(--ink-muted)' }}
       >
-        Decision-support triage bridge only. Clinician, dispatcher, or emergency responder confirmation is required before executing medical or field interventions.
+        Decision-support triage bridge only. Confirm outputs with a clinician or dispatcher before executing field interventions.
       </footer>
 
       <SettingsDrawer

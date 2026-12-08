@@ -1,5 +1,5 @@
 import { Check, Copy, Download, Volume2, VolumeX } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CompiledSystemPayloads, VerificationResult } from '../core/types.js';
 
 interface SystemPayloadsPanelProps {
@@ -13,12 +13,29 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
   const [activeTab, setActiveTab] = useState<TabKey>('script');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({
+    script: null,
+    fhir: null,
+    cap: null,
+    provenance: null,
+  });
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const handleCopy = async (label: string, content: string) => {
     try {
       await navigator.clipboard.writeText(content);
       setCopiedKey(label);
-      setTimeout(() => setCopiedKey(null), 1800);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1800);
     } catch {
       setCopiedKey(null);
     }
@@ -60,6 +77,11 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
     { key: 'provenance', label: `Provenance (${result.facts.length})` },
   ];
 
+  const activateTab = (key: TabKey) => {
+    setActiveTab(key);
+    tabRefs.current[key]?.focus();
+  };
+
   return (
     <div className="mt-5 rounded border" style={{ borderColor: 'var(--border)' }}>
       <div
@@ -68,15 +90,36 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
         className="flex flex-wrap border-b"
         style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-subtle)' }}
       >
-        {tabs.map((tab) => {
+        {tabs.map((tab, idx) => {
           const selected = activeTab === tab.key;
           return (
             <button
               key={tab.key}
+              ref={(el) => {
+                tabRefs.current[tab.key] = el;
+              }}
+              id={`tab-${tab.key}`}
               type="button"
               role="tab"
               aria-selected={selected}
+              aria-controls={`tabpanel-${tab.key}`}
+              tabIndex={selected ? 0 : -1}
               onClick={() => setActiveTab(tab.key)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  activateTab(tabs[(idx + 1) % tabs.length].key);
+                } else if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  activateTab(tabs[(idx - 1 + tabs.length) % tabs.length].key);
+                } else if (e.key === 'Home') {
+                  e.preventDefault();
+                  activateTab(tabs[0].key);
+                } else if (e.key === 'End') {
+                  e.preventDefault();
+                  activateTab(tabs[tabs.length - 1].key);
+                }
+              }}
               className="min-h-[44px] border-b-2 px-3.5 py-2 text-xs font-semibold transition-colors"
               style={{
                 borderColor: selected ? 'var(--accent)' : 'transparent',
@@ -90,7 +133,12 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
         })}
       </div>
 
-      <div className="p-4">
+      <div
+        id={`tabpanel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`tab-${activeTab}`}
+        className="p-4"
+      >
         {activeTab === 'script' && (
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -172,7 +220,8 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
                 </button>
               </div>
             </div>
-            <pre
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+            <pre tabIndex={0} aria-label="HL7 FHIR R4 JSON payload"
               className="font-mono-data mt-3 max-h-72 overflow-auto rounded border p-3 text-xs leading-relaxed"
               style={{
                 backgroundColor: 'var(--bg)',
@@ -213,7 +262,8 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
                 </button>
               </div>
             </div>
-            <pre
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+            <pre tabIndex={0} aria-label="OASIS CAP v1.2 XML payload"
               className="font-mono-data mt-3 max-h-72 overflow-auto rounded border p-3 text-xs leading-relaxed"
               style={{
                 backgroundColor: 'var(--bg)',

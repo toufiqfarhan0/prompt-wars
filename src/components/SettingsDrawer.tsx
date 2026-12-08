@@ -1,5 +1,5 @@
 import { KeyRound, ShieldCheck, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -17,6 +17,47 @@ export function SettingsDrawer({
   serverGeminiConfigured,
 }: SettingsDrawerProps) {
   const [draft, setDraft] = useState(apiKey);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setDraft(apiKey);
+    const focusTimer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 0);
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKey);
+      previousFocusRef.current?.focus();
+    };
+  }, [open, onClose, apiKey]);
 
   if (!open) return null;
 
@@ -28,6 +69,7 @@ export function SettingsDrawer({
       aria-labelledby="gemini-settings-title"
     >
       <div
+        ref={dialogRef}
         className="flex h-full w-full max-w-md flex-col justify-between border-l p-6"
         style={{
           backgroundColor: 'var(--surface)',
@@ -81,6 +123,7 @@ export function SettingsDrawer({
                 Stored in browser sessionStorage only and sent via x-gemini-api-key header. Cleared when the tab closes.
               </p>
               <input
+                ref={inputRef}
                 id="byok-gemini-key"
                 type="password"
                 value={draft}

@@ -9,7 +9,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PresetScenario } from '../core/scenarios.js';
 import type { SignalAttachment, SignalBundle } from '../core/types.js';
 
@@ -78,6 +78,12 @@ export function IntakeBench({
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
   const handleToggleMic = () => {
     setVoiceNote(null);
 
@@ -145,8 +151,8 @@ export function IntakeBench({
         setUploadError('Maximum 5 attachments per signal bundle.');
         break;
       }
-      if (file.size > 2_500_000) {
-        setUploadError(`${file.name} exceeds 2.5 MB limit.`);
+      if (file.size > 1_500_000) {
+        setUploadError(`${file.name} exceeds 1.5 MB limit.`);
         continue;
       }
 
@@ -161,11 +167,13 @@ export function IntakeBench({
       }
 
       let extractedText: string | undefined;
+      let base64Data: string | undefined;
       if (isText) {
         extractedText = (await file.text()).slice(0, 8000);
+      } else {
+        base64Data = await readFileAsBase64(file);
       }
 
-      const base64Data = await readFileAsBase64(file);
       const attachment: SignalAttachment = {
         id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: file.name,
@@ -211,7 +219,7 @@ export function IntakeBench({
             Unstructured Intake Bench
           </h2>
           <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            Load a real-world incident or drop raw notes, voice, photos, and sensor feeds.
+            Load a scenario or paste notes, voice, photos, and sensor feeds.
           </p>
         </div>
         <button
@@ -246,7 +254,7 @@ export function IntakeBench({
                 }}
               >
                 <span className="text-xs font-semibold">{sc.label}</span>
-                <span className="mt-0.5 line-clamp-1 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                <span className="mt-1 text-xs leading-snug" style={{ color: 'var(--ink-muted)' }}>
                   {sc.tagline}
                 </span>
               </button>
@@ -309,7 +317,7 @@ export function IntakeBench({
             </button>
           </div>
           {voiceNote && (
-            <p className="mt-1 text-xs" style={{ color: 'var(--caution)' }}>
+            <p className="mt-1 text-xs" role="status" aria-live="polite" style={{ color: 'var(--caution)' }}>
               {voiceNote}
             </p>
           )}
@@ -365,10 +373,13 @@ export function IntakeBench({
               multiple
               accept="image/png,image/jpeg,image/webp,audio/*,text/plain,application/json,application/pdf"
               onChange={(e) => void handleFileChange(e.target.files)}
-              className="sr-only"
+              className="hidden"
+              tabIndex={-1}
+              aria-hidden="true"
             />
-            <label
-              htmlFor="signal-file-upload"
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
               className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium transition-colors"
               style={{
                 backgroundColor: 'var(--surface-subtle)',
@@ -378,7 +389,7 @@ export function IntakeBench({
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Attach File</span>
-            </label>
+            </button>
           </div>
 
           {uploadError && (
@@ -400,9 +411,9 @@ export function IntakeBench({
                   }}
                 >
                   <div className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{att.name}</span>
+                    <span className="block break-words text-xs font-medium">{att.name}</span>
                     {att.extractedText && (
-                      <span className="block truncate text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      <span className="mt-0.5 block break-words text-xs" style={{ color: 'var(--ink-muted)' }}>
                         {att.extractedText}
                       </span>
                     )}
