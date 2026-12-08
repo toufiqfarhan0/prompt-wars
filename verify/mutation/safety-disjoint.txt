@@ -1,0 +1,184 @@
+$ node --experimental-strip-types verify/check.mjs
+mutate safety-disjoint
+files src/core/safetyGate.ts
+planted 100 of 798 possible edits (sampled, seed 1, at most 100).
+killed    35. The check failed on a planted defect.
+survived  65. The check passed with the defect in place.
+invalid   0. The edit left code that does not parse, so it was not run.
+score     35 of 100 caught of the defects that ran, 35%.
+
+survivors. Each is a defect the check did not notice.
+  src/core/safetyGate.ts:13  word: 'PAYLOAD_TOO_LARGE' becomes 'amoxicillin'
+  src/core/safetyGate.ts:15  word: 'EMPTY_SIGNAL_BUNDLE' becomes 'pcn'
+  src/core/safetyGate.ts:17  word: 'SignalValidationError' becomes 'amoxicillin-clavulanate'
+  src/core/safetyGate.ts:26  word: 'pcn' becomes 'PAYLOAD_TOO_LARGE'
+  src/core/safetyGate.ts:26  word: 'pcn' becomes 'amoxicillin-clavulanate'
+  src/core/safetyGate.ts:27  word: 'amoxicillin' becomes 'EMPTY_SIGNAL_BUNDLE'
+  src/core/safetyGate.ts:28  word: 'amoxicillin-clavulanate' becomes 'EMPTY_SIGNAL_BUNDLE'
+  src/core/safetyGate.ts:29  word: 'augmentin' becomes 'PAYLOAD_TOO_LARGE'
+  src/core/safetyGate.ts:30  word: 'ampicillin' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:31  word: 'piperacillin' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:31  word: 'piperacillin' becomes 'penicillin'
+  src/core/safetyGate.ts:34  word: 'sulfa' becomes 'penicillin'
+  src/core/safetyGate.ts:34  word: 'bactrim' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:34  word: 'tmp-smx' becomes 'PAYLOAD_TOO_LARGE'
+  src/core/safetyGate.ts:36  word: 'nsaid' becomes 'amoxicillin'
+  src/core/safetyGate.ts:36  word: 'ketorolac' becomes 'pcn'
+  src/core/safetyGate.ts:36  word: 'diclofenac' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:36  word: 'diclofenac' becomes 'amoxicillin'
+  src/core/safetyGate.ts:38  word: 'apixaban' becomes 'penicillin'
+  src/core/safetyGate.ts:38  word: 'apixaban' becomes 'pcn'
+  src/core/safetyGate.ts:38  word: 'rivaroxaban' becomes 'pcn'
+  src/core/safetyGate.ts:38  word: 'heparin' becomes 'penicillin'
+  src/core/safetyGate.ts:38  word: 'enoxaparin' becomes 'EMPTY_SIGNAL_BUNDLE'
+  src/core/safetyGate.ts:40  word: 'enalapril' becomes 'amoxicillin'
+  src/core/safetyGate.ts:40  word: 'ramipril' becomes 'amoxicillin'
+  src/core/safetyGate.ts:40  word: 'warfarin' becomes 'PAYLOAD_TOO_LARGE'
+  src/core/safetyGate.ts:40  word: 'methotrexate' becomes 'penicillin'
+  src/core/safetyGate.ts:42  word: 'tunnel' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:69  operand: delete && term.length >= 4
+  src/core/safetyGate.ts:79  word: 'road' becomes 'EMPTY_SIGNAL_BUNDLE'
+  src/core/safetyGate.ts:79  word: 'road' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:79  word: 'road' becomes 'penicillin'
+  src/core/safetyGate.ts:79  word: 'road' becomes 'pcn'
+  src/core/safetyGate.ts:79  word: 'route' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:79  word: 'near' becomes 'EMPTY_SIGNAL_BUNDLE'
+  src/core/safetyGate.ts:79  word: 'near' becomes 'amoxicillin'
+  src/core/safetyGate.ts:98  compare: === becomes !==
+  src/core/safetyGate.ts:112  operand: delete && (!bundle.attachments || bundle.attachments.length === 0)
+  src/core/safetyGate.ts:114  word: 'EMPTY_SIGNAL_BUNDLE' becomes 'amoxicillin'
+  src/core/safetyGate.ts:119  compare: > becomes >=
+  src/core/safetyGate.ts:155  operand: delete || sulfaConflict
+  src/core/safetyGate.ts:155  logic: || becomes &&
+  src/core/safetyGate.ts:181  compare: > becomes >=
+  src/core/safetyGate.ts:228  condition: extracted.proposedOrders.some((m) => /metformin/i.test(m)) becomes false
+  src/core/safetyGate.ts:246  compare: < becomes <=
+  src/core/safetyGate.ts:270  compare: >= becomes >
+  src/core/safetyGate.ts:270  number: 160 becomes 161
+  src/core/safetyGate.ts:271  compare: !== becomes ===
+  src/core/safetyGate.ts:316  word: 'WARNING' becomes 'pcn'
+  src/core/safetyGate.ts:316  word: 'WARNING' becomes 'amoxicillin'
+  src/core/safetyGate.ts:358  logic: && becomes ||
+  src/core/safetyGate.ts:385  word: 'VERIFIED' becomes 'EMPTY_SIGNAL_BUNDLE'
+  src/core/safetyGate.ts:385  word: 'VERIFIED' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:402  word: 'disaster' becomes 'amoxicillin'
+  src/core/safetyGate.ts:402  word: 'civic' becomes 'amoxicillin'
+  src/core/safetyGate.ts:402  word: 'DISPATCH' becomes 'PAYLOAD_TOO_LARGE'
+  src/core/safetyGate.ts:402  word: 'CLINICIAN' becomes 'PAYLOAD_TOO_LARGE'
+  src/core/safetyGate.ts:402  word: 'CLINICIAN' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:404  word: 'VERIFIED' becomes 'penicillin'
+  src/core/safetyGate.ts:413  number: 0 becomes 1
+  src/core/safetyGate.ts:419  word: 'DISPATCH' becomes 'amoxicillin'
+  src/core/safetyGate.ts:421  word: 'NEEDS_CONFIRMATION' becomes 'SignalValidationError'
+  src/core/safetyGate.ts:429  number: 0 becomes 1
+  src/core/safetyGate.ts:444  operand: delete needsConfirmation.size > 0 ||
+  src/core/safetyGate.ts:484  word: 'domain' becomes 'pcn'
+
+next. Read each survivor: is it a gap in the check, or an edit that changes nothing? For a gap, add a case that fails with that defect in, then run this again. --min <percent> makes a lower score exit 1.
+
+What this cannot show. A survivor is a defect the check did not notice, or an edit that changes nothing a person could see (an equivalent defect). Only a reader can tell which.
+A count is about the defects planted and says nothing about the ones that were not.
+Edits are single and come from a fixed list, so a defect that needs two is not measured.
+The automatic edits read JavaScript and TypeScript. --edits takes a list of edits for any other language.
+
+every defect
+  survived  src/core/safetyGate.ts:13  word: 'PAYLOAD_TOO_LARGE' becomes 'amoxicillin'
+  survived  src/core/safetyGate.ts:15  word: 'EMPTY_SIGNAL_BUNDLE' becomes 'pcn'
+  survived  src/core/safetyGate.ts:17  word: 'SignalValidationError' becomes 'amoxicillin-clavulanate'
+  survived  src/core/safetyGate.ts:26  word: 'pcn' becomes 'PAYLOAD_TOO_LARGE'
+  survived  src/core/safetyGate.ts:26  word: 'pcn' becomes 'amoxicillin-clavulanate'
+  survived  src/core/safetyGate.ts:27  word: 'amoxicillin' becomes 'EMPTY_SIGNAL_BUNDLE'
+  survived  src/core/safetyGate.ts:28  word: 'amoxicillin-clavulanate' becomes 'EMPTY_SIGNAL_BUNDLE'
+  survived  src/core/safetyGate.ts:29  word: 'augmentin' becomes 'PAYLOAD_TOO_LARGE'
+  survived  src/core/safetyGate.ts:30  word: 'ampicillin' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:31  word: 'piperacillin' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:31  word: 'piperacillin' becomes 'penicillin'
+  survived  src/core/safetyGate.ts:34  word: 'sulfa' becomes 'penicillin'
+  survived  src/core/safetyGate.ts:34  word: 'bactrim' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:34  word: 'tmp-smx' becomes 'PAYLOAD_TOO_LARGE'
+  survived  src/core/safetyGate.ts:36  word: 'nsaid' becomes 'amoxicillin'
+  killed    src/core/safetyGate.ts:36  word: 'aspirin' becomes 'SignalValidationError'. exit 1
+  killed    src/core/safetyGate.ts:36  word: 'aspirin' becomes 'pcn'. exit 1
+  survived  src/core/safetyGate.ts:36  word: 'ketorolac' becomes 'pcn'
+  survived  src/core/safetyGate.ts:36  word: 'diclofenac' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:36  word: 'diclofenac' becomes 'amoxicillin'
+  killed    src/core/safetyGate.ts:38  word: 'warfarin' becomes 'SignalValidationError'. exit 1
+  killed    src/core/safetyGate.ts:38  word: 'warfarin' becomes 'penicillin'. exit 1
+  killed    src/core/safetyGate.ts:38  word: 'warfarin' becomes 'amoxicillin'. exit 1
+  survived  src/core/safetyGate.ts:38  word: 'apixaban' becomes 'penicillin'
+  survived  src/core/safetyGate.ts:38  word: 'apixaban' becomes 'pcn'
+  survived  src/core/safetyGate.ts:38  word: 'rivaroxaban' becomes 'pcn'
+  survived  src/core/safetyGate.ts:38  word: 'heparin' becomes 'penicillin'
+  survived  src/core/safetyGate.ts:38  word: 'enoxaparin' becomes 'EMPTY_SIGNAL_BUNDLE'
+  survived  src/core/safetyGate.ts:40  word: 'enalapril' becomes 'amoxicillin'
+  survived  src/core/safetyGate.ts:40  word: 'ramipril' becomes 'amoxicillin'
+  survived  src/core/safetyGate.ts:40  word: 'warfarin' becomes 'PAYLOAD_TOO_LARGE'
+  survived  src/core/safetyGate.ts:40  word: 'methotrexate' becomes 'penicillin'
+  killed    src/core/safetyGate.ts:42  word: 'flyover' becomes 'pcn'. exit 1
+  survived  src/core/safetyGate.ts:42  word: 'tunnel' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:69  operand: delete && term.length >= 4
+  survived  src/core/safetyGate.ts:79  word: 'road' becomes 'EMPTY_SIGNAL_BUNDLE'
+  survived  src/core/safetyGate.ts:79  word: 'road' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:79  word: 'road' becomes 'penicillin'
+  survived  src/core/safetyGate.ts:79  word: 'road' becomes 'pcn'
+  survived  src/core/safetyGate.ts:79  word: 'route' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:79  word: 'near' becomes 'EMPTY_SIGNAL_BUNDLE'
+  survived  src/core/safetyGate.ts:79  word: 'near' becomes 'amoxicillin'
+  survived  src/core/safetyGate.ts:98  compare: === becomes !==
+  survived  src/core/safetyGate.ts:112  operand: delete && (!bundle.attachments || bundle.attachments.length === 0)
+  survived  src/core/safetyGate.ts:114  word: 'EMPTY_SIGNAL_BUNDLE' becomes 'amoxicillin'
+  killed    src/core/safetyGate.ts:119  condition: combinedLength > MAX_TOTAL_TEXT_CHARS becomes true. exit 1
+  survived  src/core/safetyGate.ts:119  compare: > becomes >=
+  survived  src/core/safetyGate.ts:155  operand: delete || sulfaConflict
+  survived  src/core/safetyGate.ts:155  logic: || becomes &&
+  survived  src/core/safetyGate.ts:181  compare: > becomes >=
+  killed    src/core/safetyGate.ts:189  word: 'DRUG_INTERACTION_BLEED_RISK' becomes 'pcn'. exit 1
+  killed    src/core/safetyGate.ts:204  condition: isPregnant becomes true. exit 1
+  killed    src/core/safetyGate.ts:210  word: 'PREGNANCY_TERATOGEN_CONFLICT' becomes 'amoxicillin'. exit 1
+  killed    src/core/safetyGate.ts:211  word: 'BLOCKER' becomes 'EMPTY_SIGNAL_BUNDLE'. exit 1
+  killed    src/core/safetyGate.ts:211  word: 'BLOCKER' becomes 'amoxicillin'. exit 1
+  survived  src/core/safetyGate.ts:228  condition: extracted.proposedOrders.some((m) => /metformin/i.test(m)) becomes false
+  killed    src/core/safetyGate.ts:234  word: 'WARNING' becomes 'EMPTY_SIGNAL_BUNDLE'. exit 1
+  killed    src/core/safetyGate.ts:234  word: 'WARNING' becomes 'PAYLOAD_TOO_LARGE'. exit 1
+  killed    src/core/safetyGate.ts:234  word: 'WARNING' becomes 'SignalValidationError'. exit 1
+  survived  src/core/safetyGate.ts:246  compare: < becomes <=
+  killed    src/core/safetyGate.ts:258  word: 'BLOCKER' becomes 'PAYLOAD_TOO_LARGE'. exit 1
+  survived  src/core/safetyGate.ts:270  compare: >= becomes >
+  survived  src/core/safetyGate.ts:270  number: 160 becomes 161
+  survived  src/core/safetyGate.ts:271  compare: !== becomes ===
+  killed    src/core/safetyGate.ts:284  word: 'BLOCKER' becomes 'pcn'. exit 1
+  killed    src/core/safetyGate.ts:299  word: 'CONTAMINATED_LOT_RECALL' becomes 'PAYLOAD_TOO_LARGE'. exit 1
+  killed    src/core/safetyGate.ts:299  word: 'CONTAMINATED_LOT_RECALL' becomes 'penicillin'. exit 1
+  killed    src/core/safetyGate.ts:299  word: 'CONTAMINATED_LOT_RECALL' becomes 'amoxicillin'. exit 1
+  killed    src/core/safetyGate.ts:300  word: 'BLOCKER' becomes 'PAYLOAD_TOO_LARGE'. exit 1
+  killed    src/core/safetyGate.ts:300  word: 'BLOCKER' becomes 'amoxicillin'. exit 1
+  survived  src/core/safetyGate.ts:316  word: 'WARNING' becomes 'pcn'
+  survived  src/core/safetyGate.ts:316  word: 'WARNING' becomes 'amoxicillin'
+  killed    src/core/safetyGate.ts:331  word: 'ROUTE_HAZARD_BLOCKED' becomes 'PAYLOAD_TOO_LARGE'. exit 1
+  killed    src/core/safetyGate.ts:331  word: 'ROUTE_HAZARD_BLOCKED' becomes 'SignalValidationError'. exit 1
+  killed    src/core/safetyGate.ts:332  word: 'BLOCKER' becomes 'EMPTY_SIGNAL_BUNDLE'. exit 1
+  killed    src/core/safetyGate.ts:332  word: 'BLOCKER' becomes 'SignalValidationError'. exit 1
+  survived  src/core/safetyGate.ts:358  logic: && becomes ||
+  survived  src/core/safetyGate.ts:385  word: 'VERIFIED' becomes 'EMPTY_SIGNAL_BUNDLE'
+  survived  src/core/safetyGate.ts:385  word: 'VERIFIED' becomes 'SignalValidationError'
+  killed    src/core/safetyGate.ts:394  word: 'BLOCKER' becomes 'EMPTY_SIGNAL_BUNDLE'. exit 1
+  survived  src/core/safetyGate.ts:402  word: 'disaster' becomes 'amoxicillin'
+  survived  src/core/safetyGate.ts:402  word: 'civic' becomes 'amoxicillin'
+  survived  src/core/safetyGate.ts:402  word: 'DISPATCH' becomes 'PAYLOAD_TOO_LARGE'
+  survived  src/core/safetyGate.ts:402  word: 'CLINICIAN' becomes 'PAYLOAD_TOO_LARGE'
+  survived  src/core/safetyGate.ts:402  word: 'CLINICIAN' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:404  word: 'VERIFIED' becomes 'penicillin'
+  killed    src/core/safetyGate.ts:413  operand: delete verifiedActions.length === 0 &&. exit 1
+  survived  src/core/safetyGate.ts:413  number: 0 becomes 1
+  survived  src/core/safetyGate.ts:419  word: 'DISPATCH' becomes 'amoxicillin'
+  survived  src/core/safetyGate.ts:421  word: 'NEEDS_CONFIRMATION' becomes 'SignalValidationError'
+  survived  src/core/safetyGate.ts:429  number: 0 becomes 1
+  killed    src/core/safetyGate.ts:435  operand: delete hasBlocker ||. exit 1
+  killed    src/core/safetyGate.ts:436  word: 'P1_CRITICAL' becomes 'pcn'. exit 1
+  killed    src/core/safetyGate.ts:438  word: 'P2_URGENT' becomes 'penicillin'. exit 1
+  killed    src/core/safetyGate.ts:441  word: 'VERIFIED' becomes 'EMPTY_SIGNAL_BUNDLE'. exit 1
+  killed    src/core/safetyGate.ts:442  condition: hasBlocker becomes false. exit 1
+  survived  src/core/safetyGate.ts:444  operand: delete needsConfirmation.size > 0 ||
+  killed    src/core/safetyGate.ts:444  compare: === becomes !==. exit 1
+  killed    src/core/safetyGate.ts:445  word: 'NEEDS_HUMAN_CHECK' becomes 'amoxicillin'. exit 1
+  survived  src/core/safetyGate.ts:484  word: 'domain' becomes 'pcn'

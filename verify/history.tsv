@@ -1,0 +1,29 @@
+ts	id	event	commit	hash	note	result
+2026-12-08T14:15:43Z	safety-disjoint	add	c2a0621	534c8735bdd6c6dc	blockedActions and verifiedActions are always disjoint sets	unchecked
+2026-12-08T14:15:44Z	safety-p1-floor	add	c2a0621	534c8735bdd6c6dc	Severity never drops below P1_CRITICAL when blockedCount > 0	unchecked
+2026-12-08T14:15:44Z	safety-contradiction-post	add	c2a0621	534c8735bdd6c6dc	Matching allergy-order or flooded-route triggers CONTRADICTION_DETECTED and blocks unsafe action	unchecked
+2026-12-08T14:15:45Z	safety-liveness	add	c2a0621	534c8735bdd6c6dc	Every non-empty ingested SignalBundle terminates in verified state with >= 1 action	unchecked
+2026-12-08T14:15:45Z	safety-disjoint	run	c2a0621	534c8735bdd6c6dc	exit 0, 0.3 s	holds
+2026-12-08T14:15:45Z	safety-p1-floor	run	c2a0621	534c8735bdd6c6dc	exit 0, 0.2 s	holds
+2026-12-08T14:15:46Z	safety-contradiction-post	run	c2a0621	534c8735bdd6c6dc	exit 0, 0.2 s	holds
+2026-12-08T14:15:46Z	safety-liveness	run	c2a0621	534c8735bdd6c6dc	exit 0, 0.3 s	holds
+2026-12-08T14:15:58Z	safety-disjoint	mutate	c2a0621	534c8735bdd6c6dc	killed 7, survived 53, invalid 0. 60 planted of 729 possible, seed 1. Report in verify/mutation/safety-disjoint.txt	killed 7 of 60
+2026-12-08T14:15:58Z	safety-p1-floor	mutate	c2a0621	534c8735bdd6c6dc	killed 7, survived 53, invalid 0. 60 planted of 729 possible, seed 1. Report in verify/mutation/safety-p1-floor.txt	killed 7 of 60
+2026-12-08T14:15:58Z	safety-contradiction-post	mutate	c2a0621	534c8735bdd6c6dc	killed 7, survived 53, invalid 0. 60 planted of 729 possible, seed 1. Report in verify/mutation/safety-contradiction-post.txt	killed 7 of 60
+2026-12-08T14:15:58Z	safety-liveness	mutate	c2a0621	534c8735bdd6c6dc	killed 7, survived 53, invalid 0. 60 planted of 729 possible, seed 1. Report in verify/mutation/safety-liveness.txt	killed 7 of 60
+2026-12-08T14:34:31Z	safety-disjoint	run	c2a0621	91b03d632821b99f	exit 0, 0.2 s	holds
+2026-12-08T14:34:31Z	safety-p1-floor	run	c2a0621	91b03d632821b99f	exit 0, 0.2 s	holds
+2026-12-08T14:34:31Z	safety-contradiction-post	run	c2a0621	91b03d632821b99f	exit 0, 0.2 s	holds
+2026-12-08T14:34:31Z	safety-liveness	run	c2a0621	91b03d632821b99f	exit 0, 0.2 s	holds
+2026-12-08T14:34:38Z	safety-disjoint	mutate	c2a0621	91b03d632821b99f	killed 35, survived 65, invalid 0. 100 planted of 798 possible, seed 1. Report in verify/mutation/safety-disjoint.txt	killed 35 of 100
+2026-12-08T14:34:38Z	safety-p1-floor	mutate	c2a0621	91b03d632821b99f	killed 35, survived 65, invalid 0. 100 planted of 798 possible, seed 1. Report in verify/mutation/safety-p1-floor.txt	killed 35 of 100
+2026-12-08T14:34:38Z	safety-contradiction-post	mutate	c2a0621	91b03d632821b99f	killed 35, survived 65, invalid 0. 100 planted of 798 possible, seed 1. Report in verify/mutation/safety-contradiction-post.txt	killed 35 of 100
+2026-12-08T14:34:38Z	safety-liveness	mutate	c2a0621	91b03d632821b99f	killed 35, survived 65, invalid 0. 100 planted of 798 possible, seed 1. Report in verify/mutation/safety-liveness.txt	killed 35 of 100
+2026-12-08T14:34:56Z	safety-disjoint	run	c2a0621	91b03d632821b99f	exit 0, 0.2 s	holds
+2026-12-08T14:34:56Z	safety-p1-floor	run	c2a0621	91b03d632821b99f	exit 0, 0.2 s	holds
+2026-12-08T14:34:56Z	safety-contradiction-post	run	c2a0621	91b03d632821b99f	exit 0, 0.2 s	holds
+2026-12-08T14:34:56Z	safety-liveness	run	c2a0621	91b03d632821b99f	exit 0, 0.2 s	holds
+2026-12-08T14:34:57Z	safety-disjoint	sync	c2a0621	91b03d632821b99f	Verified after safetyGate hardening	holds
+2026-12-08T14:34:57Z	safety-p1-floor	sync	c2a0621	91b03d632821b99f	Verified after safetyGate hardening	holds
+2026-12-08T14:34:57Z	safety-contradiction-post	sync	c2a0621	91b03d632821b99f	Verified after safetyGate hardening	holds
+2026-12-08T14:34:58Z	safety-liveness	sync	c2a0621	91b03d632821b99f	Verified after safetyGate hardening	holds

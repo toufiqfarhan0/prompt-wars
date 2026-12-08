@@ -1,0 +1,28 @@
+# made by 100x verify mutate
+# command: node --experimental-strip-types verify/check.mjs
+# defect: src/core/safetyGate.ts:36 word: 'aspirin' becomes 'SignalValidationError'
+# exit: 1
+# digest: ad6a0feef3f30026
+FAIL  safety-contradiction-post. a planted defect made the check fail at src/core/safetyGate.ts:36: word: 'aspirin' becomes 'SignalValidationError' (exit 1)
+Model relay safety gate comprehensive state machine. 23 states, 33 transitions, deepest path 2.
+Exhaustive. Every reachable state was visited, so a pass is a proof for this model and these bounds.
+  assumes models all 9 discrete safety gate finding classes plus clean control and elevated flyover clearance
+  assumes external LLM extraction latency and concurrent HTTP requests are outside this pure state model
+  assumes every step that stays possible is eventually taken (strong fairness)
+pass  inv:disjoint-actions. 23 states checked, exhaustive
+pass  inv:p1-never-downgrades-on-block. 23 states checked, exhaustive
+FAIL  inv:contradiction-status-matches-blocks. safetyStatus contradicted expected class outcome. Steps: ingest("bleed_risk"), evaluate.
+pass  guard:ingest. 322 enabled and refused cases agree with the implementation, every refusal an error, exhaustive
+pass  post:ingest. 11 transitions checked, exhaustive
+pass  pinned:ingest. phase, scenarioKind pinned. Each was asked against up to 17 other values, a sample and not a proof, and the model holds more values of scenarioKind than the 8 it was asked with
+pass  values:ingest. tried ["empty","oversized","unknown_kind","clean","allergy_conflict","bleed_risk","pregnancy_teratogen","renal_metformin","pediatric_unweighed","critical.... They are not all numbers, so zero, a negative and a fraction are not asked for
+pass  guard:evaluate. 23 enabled and refused cases agree with the implementation, every refusal an error, exhaustive
+FAIL  post:evaluate. severity mismatch for bleed_risk. Steps: ingest("bleed_risk"), evaluate.
+pass  pinned:evaluate. phase, severity, safetyStatus, verifiedCount, primaryFindingCode, blockedCount pinned. Each was asked against up to 16 other values, a sample and not a proof, and the model holds more values of primaryFindingCode than the 8 it was asked with
+pass  guard:reset. 23 enabled and refused cases agree with the implementation, every refusal an error, exhaustive
+pass  post:reset. 11 transitions checked, exhaustive
+pass  pinned:reset. phase, scenarioKind, severity, safetyStatus, verifiedCount, primaryFindingCode, blockedCount pinned. Each was asked against up to 19 other values, a sample and not a proof, and the model holds more values of scenarioKind and primaryFindingCode than the 8 it was asked with
+pass  pure. no apply changed its input
+pass  deadlock. every state has a step or is a stopping point, exhaustive
+pass  coverage. every step was possible somewhere, 3 of 3
+pass  live:every-ingested-bundle-verifies. holds from 11 states under strong fairness, exhaustive
