@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-server/
+coverage/
+.100x/
+.git/
+.env
+.env.*
+*.log
