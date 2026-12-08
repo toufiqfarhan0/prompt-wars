@@ -10,6 +10,15 @@ import { SignalValidationError, assertValidSignalBundle, evaluateSafetyGate } fr
 import { PRESET_SCENARIOS } from '../src/core/scenarios.js';
 import { extractWithGeminiOrFallback } from './geminiExtractor.js';
 
+// Load local .env automatically on Node 22+ outside Vitest without failing when absent
+if (process.env.NODE_ENV !== 'test' && !process.env.VITEST && typeof process.loadEnvFile === 'function') {
+  try {
+    process.loadEnvFile();
+  } catch {
+    // .env is optional
+  }
+}
+
 const ALLOWED_ATTACHMENT_MIMES = new Set([
   'image/png',
   'image/jpeg',
@@ -23,25 +32,57 @@ const ALLOWED_ATTACHMENT_MIMES = new Set([
   'application/pdf',
 ]);
 
+const MAX_ATTACHMENT_DECODED_BYTES = 1_500_000;
+const MAX_TOTAL_ATTACHMENT_DECODED_BYTES = 4_000_000;
+
+function decodedBase64ByteLength(b64: string): number {
+  const clean = b64.replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 !== 0) {
+    return -1;
+  }
+  return Buffer.from(clean, 'base64').byteLength;
+}
+
 const attachmentSchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().min(1).max(160),
   mimeType: z.string().refine((m) => ALLOWED_ATTACHMENT_MIMES.has(m), {
     message: 'Unsupported attachment MIME type.',
   }),
-  sizeBytes: z.number().int().min(0).max(3_000_000),
+  sizeBytes: z.number().int().min(0).max(MAX_ATTACHMENT_DECODED_BYTES),
   kind: z.enum(['image', 'audio', 'document']),
-  base64Data: z.string().max(4_200_000).optional(),
+  base64Data: z
+    .string()
+    .max(2_200_000)
+    .refine(
+      (b64) => {
+        const len = decodedBase64ByteLength(b64);
+        return len >= 0 && len <= MAX_ATTACHMENT_DECODED_BYTES;
+      },
+      { message: 'Invalid base64 encoding or attachment exceeds 1.5 MB decoded limit.' }
+    )
+    .optional(),
   extractedText: z.string().max(25_000).optional(),
 });
 
-const signalBundleSchema = z.object({
-  rawText: z.string().max(50_000).default(''),
-  voiceTranscript: z.string().max(25_000).default(''),
-  telemetryFeed: z.string().max(25_000).default(''),
-  attachments: z.array(attachmentSchema).max(5).default([]),
-  scenarioId: z.string().max(80).optional(),
-});
+const signalBundleSchema = z
+  .object({
+    rawText: z.string().max(50_000).default(''),
+    voiceTranscript: z.string().max(25_000).default(''),
+    telemetryFeed: z.string().max(25_000).default(''),
+    attachments: z.array(attachmentSchema).max(5).default([]),
+    scenarioId: z.string().max(80).optional(),
+  })
+  .refine(
+    (bundle) => {
+      const totalDecoded = bundle.attachments.reduce(
+        (sum, a) => sum + (a.base64Data ? decodedBase64ByteLength(a.base64Data) : 0),
+        0
+      );
+      return totalDecoded <= MAX_TOTAL_ATTACHMENT_DECODED_BYTES;
+    },
+    { message: 'Combined attachments exceed 4 MB decoded limit.' }
+  );
 
 interface RateBucket {
   count: number;
@@ -50,9 +91,18 @@ interface RateBucket {
 
 export function createRateLimiter(maxRequests = 60, windowMs = 60_000) {
   const buckets = new Map<string, RateBucket>();
+  const MAX_BUCKETS = 10_000;
+
   return (req: Request, res: Response, next: NextFunction): void => {
-    const key = req.ip || 'local';
     const now = Date.now();
+    if (buckets.size >= MAX_BUCKETS) {
+      for (const [k, b] of buckets.entries()) {
+        if (now > b.resetAt) buckets.delete(k);
+      }
+      if (buckets.size >= MAX_BUCKETS) buckets.clear();
+    }
+
+    const key = req.ip || 'local';
     const existing = buckets.get(key);
     if (!existing || now > existing.resetAt) {
       buckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -71,9 +121,10 @@ export function createRateLimiter(maxRequests = 60, windowMs = 60_000) {
   };
 }
 
-export function createApp() {
+export function createApp(options: { rateLimitMax?: number } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   app.use(
     helmet({
@@ -83,33 +134,52 @@ export function createApp() {
           scriptSrc: ["'self'"],
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'blob:'],
-          connectSrc: ["'self'", 'https://generativelanguage.googleapis.com'],
+          connectSrc: ["'self'"],
         },
       },
     })
   );
 
-  const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+  const allowedOrigins = (
+    process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001'
+  )
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
 
-  app.use(
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const requestHost = req.header('host');
+    const sameOriginCandidates = requestHost
+      ? [`http://${requestHost}`, `https://${requestHost}`]
+      : [];
+    const effectiveAllowlist = new Set([...allowedOrigins, ...sameOriginCandidates]);
+
     cors({
       origin: (origin, cb) => {
-        if (!origin || allowedOrigins.includes(origin)) {
+        if (!origin || effectiveAllowlist.has(origin)) {
           cb(null, true);
           return;
         }
-        cb(null, true); // Same-origin Cloud Run deployment serves client & API together
+        cb(null, false);
       },
       methods: ['GET', 'POST'],
-    })
-  );
+    })(req, res, (err) => {
+      if (err) {
+        res.status(403).json({ error: 'CORS_FORBIDDEN', message: 'Origin not permitted.' });
+        return;
+      }
+      const origin = req.header('origin');
+      if (origin && !effectiveAllowlist.has(origin)) {
+        res.status(403).json({ error: 'CORS_FORBIDDEN', message: 'Origin not permitted.' });
+        return;
+      }
+      next();
+    });
+  });
 
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
-  const triageRateLimiter = createRateLimiter(60, 60_000);
+  const triageRateLimiter = createRateLimiter(options.rateLimitMax ?? 60, 60_000);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({

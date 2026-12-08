@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import { z } from 'zod';
 import { extractSignalsDeterministically } from '../src/core/fallbackExtractor.js';
 import type { ExtractedSignalBundle, SignalBundle } from '../src/core/types.js';
 
@@ -133,15 +134,105 @@ const EXTRACTION_RESPONSE_SCHEMA = {
   ],
 };
 
+export const extractedSignalBundleSchema = z.object({
+  domain: z.enum(['medical', 'disaster', 'maternal', 'civic']),
+  summary: z.string().min(1),
+  location: z.string().default('Unspecified Field Location'),
+  patientName: z.string().optional(),
+  allergies: z.array(z.string()).default([]),
+  activeMedications: z.array(z.string()).default([]),
+  proposedOrders: z.array(z.string()).default([]),
+  conditions: z.array(z.string()).default([]),
+  vitals: z
+    .object({
+      systolicBp: z.number().optional(),
+      diastolicBp: z.number().optional(),
+      spo2Percent: z.number().optional(),
+      heartRateBpm: z.number().optional(),
+      gestationWeeks: z.number().optional(),
+      ageYears: z.number().optional(),
+      weightKg: z.number().optional(),
+    })
+    .default({}),
+  hazards: z
+    .array(
+      z.object({
+        type: z.string(),
+        corridor: z.string(),
+        corroboratedByTelemetry: z.boolean(),
+        sourceExcerpt: z.string(),
+      })
+    )
+    .default([]),
+  proposedRoutes: z
+    .array(
+      z.object({
+        origin: z.string(),
+        destination: z.string(),
+        corridor: z.string(),
+      })
+    )
+    .default([]),
+  missingCriticalFields: z.array(z.string()).default([]),
+  facts: z
+    .array(
+      z.object({
+        id: z.string(),
+        category: z.enum([
+          'patient',
+          'vital',
+          'allergy',
+          'medication',
+          'proposed_order',
+          'symptom',
+          'location',
+          'weather',
+          'traffic',
+          'hazard',
+          'resource_gap',
+        ]),
+        label: z.string(),
+        value: z.string(),
+        sourceChannel: z.enum(['text', 'voice', 'telemetry', 'attachment']),
+        sourceExcerpt: z.string(),
+        confidence: z.number(),
+        corroborated: z.boolean(),
+      })
+    )
+    .default([]),
+  candidateActions: z
+    .array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        detail: z.string(),
+        role: z.enum(['CLINICIAN', 'EMS', 'DISPATCH', 'CITIZEN']),
+        priority: z.number(),
+        sourceRef: z.string(),
+      })
+    )
+    .default([]),
+});
+
 export interface GeminiExtractionOutput {
   extracted: ExtractedSignalBundle;
-  engineMode: 'gemini-2.5-flash' | 'deterministic-fallback';
+  engineMode: string;
   fallbackReason?: string;
+}
+
+export interface GeminiClientLike {
+  models: {
+    generateContent: (params: Record<string, unknown>) => Promise<{ text?: string }>;
+  };
 }
 
 export async function extractWithGeminiOrFallback(
   bundle: SignalBundle,
-  options: { apiKey?: string; model?: string }
+  options: {
+    apiKey?: string;
+    model?: string;
+    clientFactory?: (apiKey: string) => GeminiClientLike;
+  } = {}
 ): Promise<GeminiExtractionOutput> {
   const apiKey = options.apiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -152,8 +243,10 @@ export async function extractWithGeminiOrFallback(
   }
 
   try {
-    const model = options.model?.trim() || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-    const ai = new GoogleGenAI({ apiKey });
+    const model = options.model?.trim() || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const ai: GeminiClientLike = options.clientFactory
+      ? options.clientFactory(apiKey)
+      : (new GoogleGenAI({ apiKey }) as unknown as GeminiClientLike);
 
     const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
       {
@@ -181,33 +274,65 @@ export async function extractWithGeminiOrFallback(
       }
     }
 
-    const response = await ai.models.generateContent({
-      model,
-      contents: [{ role: 'user', parts }],
-      config: {
-        systemInstruction: EXTRACTION_SYSTEM_PROMPT,
-        responseMimeType: 'application/json',
-        responseSchema: EXTRACTION_RESPONSE_SCHEMA,
-        temperature: 0.1,
-      },
-    });
+    const invokeOnce = async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error('Gemini extraction timeout (15s)')), 15_000);
+      try {
+        return await ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts }],
+          config: {
+            systemInstruction: EXTRACTION_SYSTEM_PROMPT,
+            responseMimeType: 'application/json',
+            responseSchema: EXTRACTION_RESPONSE_SCHEMA,
+            temperature: 0.1,
+            abortSignal: controller.signal,
+          },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let response: { text?: string };
+    try {
+      response = await invokeOnce();
+    } catch (firstErr) {
+      const msg = firstErr instanceof Error ? firstErr.message : '';
+      if (/503|429|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(msg)) {
+        await new Promise((r) => setTimeout(r, 600));
+        response = await invokeOnce();
+      } else {
+        throw firstErr;
+      }
+    }
 
     const text = response.text;
     if (!text) {
       throw new Error('Empty Gemini response payload');
     }
 
-    const parsed = JSON.parse(text) as ExtractedSignalBundle;
+    const parsedJson: unknown = JSON.parse(text);
+    const validated = extractedSignalBundleSchema.parse(parsedJson);
     return {
-      extracted: parsed,
-      engineMode: 'gemini-2.5-flash',
+      extracted: validated,
+      engineMode: model,
     };
   } catch (err) {
-    const reason = err instanceof Error ? err.message : 'Gemini request failed';
+    const rawMsg = err instanceof Error ? err.message : 'Gemini request failed';
+    const cleanSummary = /503|UNAVAILABLE/i.test(rawMsg)
+      ? 'Gemini temporarily at high demand (HTTP 503)'
+      : /429|RESOURCE_EXHAUSTED/i.test(rawMsg)
+        ? 'Gemini rate limit reached (HTTP 429)'
+        : /timeout|abort/i.test(rawMsg)
+          ? 'Gemini response timed out (15s)'
+          : err instanceof z.ZodError || err instanceof SyntaxError
+            ? 'Gemini returned malformed structured JSON'
+            : 'Gemini API unavailable';
     return {
       extracted: extractSignalsDeterministically(bundle),
       engineMode: 'deterministic-fallback',
-      fallbackReason: `Gemini unavailable (${reason.slice(0, 120)}); executed deterministic safety fallback.`,
+      fallbackReason: `${cleanSummary}; executed deterministic safety fallback.`,
     };
   }
 }
