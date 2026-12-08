@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="daylight"] {
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --surface-subtle: #f1efe9;
+  --border: #dce1e7;
+  --border-strong: #98a2b3;
+  --ink: #111418;
+  --ink-muted: #475467;
+  --accent: #d92d20;
+  --accent-hover: #b42318;
+  --accent-ink: #ffffff;
+  --verified: #067647;
+  --verified-bg: #ecfdf3;
+  --verified-border: #abefc6;
+  --caution: #b54708;
+  --caution-bg: #fffaeb;
+  --caution-border: #fedf89;
+  --blocked: #b42318;
+  --blocked-bg: #fef3f2;
+  --blocked-border: #fecdca;
+  --focus-ring: #111418;
+}
+
+[data-theme="night"] {
+  --bg: #0b1220;
+  --surface: #132036;
+  --surface-subtle: #192a46;
+  --border: #253754;
+  --border-strong: #3e5882;
+  --ink: #e8eef8;
+  --ink-muted: #9fb2cc;
+  --accent: #d4a72c;
+  --accent-hover: #e3b93e;
+  --accent-ink: #0b1220;
+  --verified: #4ade80;
+  --verified-bg: #0b291c;
+  --verified-border: #1b5e3d;
+  --caution: #fbbf24;
+  --caution-bg: #2a200a;
+  --caution-border: #664d14;
+  --blocked: #f87171;
+  --blocked-bg: #2e1114;
+  --blocked-border: #7f1d1d;
+  --focus-ring: #d4a72c;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-data {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff;
+    color: #000000;
+  }
+}
