@@ -1,13 +1,16 @@
 import { KeyRound, Moon, ShieldCheck, Sun } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ActionBridge } from './components/ActionBridge.tsx';
 import { IntakeBench } from './components/IntakeBench.tsx';
-import { SettingsDrawer } from './components/SettingsDrawer.tsx';
 import { compileSystemPayloads } from './core/adapters.js';
 import { extractSignalsDeterministically } from './core/fallbackExtractor.js';
 import { assertValidSignalBundle, evaluateSafetyGate } from './core/safetyGate.js';
 import { PRESET_SCENARIOS, type PresetScenario } from './core/scenarios.js';
 import type { CompiledSystemPayloads, SignalBundle, VerificationResult } from './core/types.js';
+
+const LazySettingsDrawer = lazy(() =>
+  import('./components/SettingsDrawer.tsx').then((m) => ({ default: m.SettingsDrawer }))
+);
 
 type VisualTheme = 'daylight' | 'night';
 
@@ -35,6 +38,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [completedIds, setCompletedIds] = useState<Record<string, boolean>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [drawerMounted, setDrawerMounted] = useState(false);
   const [serverGeminiConfigured, setServerGeminiConfigured] = useState(false);
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
@@ -148,13 +152,21 @@ export function App() {
     void executeTriage(PRESET_SCENARIOS[0].bundle);
   }, [executeTriage]);
 
-  const handleSelectScenario = (scenario: PresetScenario) => {
-    setActiveScenarioId(scenario.id);
-    setBundle(scenario.bundle);
-    void executeTriage(scenario.bundle);
-  };
+  const handleSelectScenario = useCallback(
+    (scenario: PresetScenario) => {
+      setActiveScenarioId(scenario.id);
+      setBundle(scenario.bundle);
+      void executeTriage(scenario.bundle);
+    },
+    [executeTriage]
+  );
 
-  const handleClear = () => {
+  const handleUpdateBundle = useCallback((next: SignalBundle) => {
+    setActiveScenarioId(next.scenarioId ?? null);
+    setBundle(next);
+  }, []);
+
+  const handleClear = useCallback(() => {
     abortRef.current?.abort();
     requestSeqRef.current += 1;
     setActiveScenarioId(null);
@@ -170,9 +182,21 @@ export function App() {
     setFallbackReason(undefined);
     setCompletedIds({});
     setLoading(false);
-  };
+  }, []);
 
-  const handleSaveApiKey = (nextKey: string) => {
+  const handleRunTriage = useCallback(() => {
+    void executeTriage(bundle);
+  }, [bundle, executeTriage]);
+
+  const handleToggleAction = useCallback((id: string) => {
+    setCompletedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const handleCloseDrawer = useCallback(() => {
+    setSettingsOpen(false);
+  }, []);
+
+  const handleSaveApiKey = useCallback((nextKey: string) => {
     setApiKey(nextKey);
     try {
       if (nextKey) {
@@ -183,7 +207,7 @@ export function App() {
     } catch {
       // Ignore sessionStorage restrictions
     }
-  };
+  }, []);
 
   const engineBadgeText =
     apiKey.trim().length > 10 || serverGeminiConfigured
@@ -246,7 +270,10 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => {
+                setDrawerMounted(true);
+                setSettingsOpen(true);
+              }}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium transition-colors"
               style={{
                 backgroundColor: 'var(--surface)',
@@ -294,12 +321,9 @@ export function App() {
               bundle={bundle}
               loading={loading}
               onSelectScenario={handleSelectScenario}
-              onUpdateBundle={(next) => {
-                setActiveScenarioId(next.scenarioId ?? null);
-                setBundle(next);
-              }}
+              onUpdateBundle={handleUpdateBundle}
               onClear={handleClear}
-              onRunTriage={() => void executeTriage(bundle)}
+              onRunTriage={handleRunTriage}
             />
           </div>
 
@@ -311,10 +335,8 @@ export function App() {
               error={error}
               fallbackReason={fallbackReason}
               completedIds={completedIds}
-              onToggleAction={(id) =>
-                setCompletedIds((prev) => ({ ...prev, [id]: !prev[id] }))
-              }
-              onRetry={() => void executeTriage(bundle)}
+              onToggleAction={handleToggleAction}
+              onRetry={handleRunTriage}
             />
           </div>
         </div>
@@ -327,13 +349,17 @@ export function App() {
         Decision-support triage bridge only. Confirm outputs with a clinician or dispatcher before executing field interventions.
       </footer>
 
-      <SettingsDrawer
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        apiKey={apiKey}
-        onSaveApiKey={handleSaveApiKey}
-        serverGeminiConfigured={serverGeminiConfigured}
-      />
+      {drawerMounted && (
+        <Suspense fallback={null}>
+          <LazySettingsDrawer
+            open={settingsOpen}
+            onClose={handleCloseDrawer}
+            apiKey={apiKey}
+            onSaveApiKey={handleSaveApiKey}
+            serverGeminiConfigured={serverGeminiConfigured}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -27,3 +27,11 @@ ts	id	event	commit	hash	note	result
 2026-12-08T14:34:57Z	safety-p1-floor	sync	c2a0621	91b03d632821b99f	Verified after safetyGate hardening	holds
 2026-12-08T14:34:57Z	safety-contradiction-post	sync	c2a0621	91b03d632821b99f	Verified after safetyGate hardening	holds
 2026-12-08T14:34:58Z	safety-liveness	sync	c2a0621	91b03d632821b99f	Verified after safetyGate hardening	holds
+2026-12-08T15:56:14Z	safety-disjoint	run	d1d75ee	eb2d80140015e872	exit 0, 0.3 s	holds
+2026-12-08T15:56:14Z	safety-p1-floor	run	d1d75ee	eb2d80140015e872	exit 0, 0.2 s	holds
+2026-12-08T15:56:14Z	safety-contradiction-post	run	d1d75ee	eb2d80140015e872	exit 0, 0.3 s	holds
+2026-12-08T15:56:15Z	safety-liveness	run	d1d75ee	eb2d80140015e872	exit 0, 0.3 s	holds
+2026-12-08T15:56:31Z	safety-disjoint	sync	d1d75ee	eb2d80140015e872	Refactored safetyGate.ts into single-purpose pure check helpers with unchanged state invariants; exhaustive check.mjs passed all 23 states.	holds
+2026-12-08T15:56:32Z	safety-p1-floor	sync	d1d75ee	eb2d80140015e872	Refactored safetyGate.ts into single-purpose pure check helpers with unchanged state invariants; exhaustive check.mjs passed all 23 states.	holds
+2026-12-08T15:56:32Z	safety-contradiction-post	sync	d1d75ee	eb2d80140015e872	Refactored safetyGate.ts into single-purpose pure check helpers with unchanged state invariants; exhaustive check.mjs passed all 23 states.	holds
+2026-12-08T15:56:33Z	safety-liveness	sync	d1d75ee	eb2d80140015e872	Refactored safetyGate.ts into single-purpose pure check helpers with unchanged state invariants; exhaustive check.mjs passed all 23 states.	holds

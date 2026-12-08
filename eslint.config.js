@@ -7,6 +7,14 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    rules: {
+      eqeqeq: ['error', 'always'],
+      'no-var': 'error',
+      'prefer-const': 'error',
+      complexity: ['warn', 20],
+    },
+  },
+  {
     files: ['src/**/*.{ts,tsx}'],
     plugins: {
       'jsx-a11y': jsxA11y,

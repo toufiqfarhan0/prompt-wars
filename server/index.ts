@@ -1,3 +1,4 @@
+import compression from 'compression';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
@@ -8,6 +9,12 @@ import { z } from 'zod';
 import { compileSystemPayloads } from '../src/core/adapters.js';
 import { SignalValidationError, assertValidSignalBundle, evaluateSafetyGate } from '../src/core/safetyGate.js';
 import { PRESET_SCENARIOS } from '../src/core/scenarios.js';
+import {
+  TriageResponseCache,
+  buildTriageCacheKey,
+  fingerprintSecret,
+  type CachedTriagePayload,
+} from './cache.js';
 import { extractWithGeminiOrFallback } from './geminiExtractor.js';
 
 // Load local .env automatically on Node 22+ outside Vitest without failing when absent
@@ -121,13 +128,81 @@ export function createRateLimiter(maxRequests = 60, windowMs = 60_000) {
   };
 }
 
-export function createApp(options: { rateLimitMax?: number } = {}) {
+const API_KEY_PATTERN = /^[\x21-\x7E]{11,256}$/;
+
+class ApiKeyValidationError extends Error {
+  readonly code = 'INVALID_API_KEY_FORMAT';
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiKeyValidationError';
+  }
+}
+
+function parseCustomApiKey(headerKey: string | undefined): string | undefined {
+  if (typeof headerKey !== 'string') {
+    return undefined;
+  }
+  const trimmed = headerKey.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!API_KEY_PATTERN.test(trimmed)) {
+    throw new ApiKeyValidationError(
+      'Custom Gemini API key must contain 11 to 256 printable ASCII characters.'
+    );
+  }
+  return trimmed;
+}
+
+function mountStaticAssets(app: express.Express): void {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const distDir = path.resolve(__dirname, '../../dist');
+  const altDistDir = path.resolve(process.cwd(), 'dist');
+  const staticRoot = fs.existsSync(distDir) ? distDir : fs.existsSync(altDistDir) ? altDistDir : null;
+
+  if (!staticRoot) {
+    return;
+  }
+
+  const assetsPrefix = `${path.sep}assets${path.sep}`;
+  app.use(
+    express.static(staticRoot, {
+      maxAge: '7d',
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(assetsPrefix)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    })
+  );
+
+  app.get('/{*splat}', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(staticRoot, 'index.html'));
+  });
+}
+
+export interface CreateAppOptions {
+  rateLimitMax?: number;
+  cacheTtlMs?: number;
+  cacheMaxEntries?: number;
+}
+
+/**
+ * Constructs the Express API and static SPA server with security headers,
+ * gzip/brotli compression, CORS allowlist, rate limiting, and bounded LRU triage caching.
+ */
+export function createApp(options: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
+  app.use(compression());
   app.use(
     helmet({
+      referrerPolicy: { policy: 'no-referrer' },
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
@@ -180,6 +255,10 @@ export function createApp(options: { rateLimitMax?: number } = {}) {
   app.use(express.json({ limit: '8mb' }));
 
   const triageRateLimiter = createRateLimiter(options.rateLimitMax ?? 60, 60_000);
+  const triageCache = new TriageResponseCache<CachedTriagePayload>({
+    maxEntries: options.cacheMaxEntries ?? 100,
+    ttlMs: options.cacheTtlMs ?? 300_000,
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
@@ -191,6 +270,7 @@ export function createApp(options: { rateLimitMax?: number } = {}) {
   });
 
   app.get('/api/scenarios', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({ scenarios: PRESET_SCENARIOS });
   });
 
@@ -210,8 +290,25 @@ export function createApp(options: { rateLimitMax?: number } = {}) {
     try {
       assertValidSignalBundle(parsed.data);
 
-      const headerKey = req.header('x-gemini-api-key');
-      const apiKey = typeof headerKey === 'string' && headerKey.trim().length > 10 ? headerKey.trim() : undefined;
+      const apiKey = parseCustomApiKey(req.header('x-gemini-api-key'));
+      const effectiveKey = apiKey || process.env.GEMINI_API_KEY?.trim();
+      const modelId = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+      const bypassCache = req.header('cache-control')?.toLowerCase().includes('no-cache') ?? false;
+      const cacheKey = buildTriageCacheKey({
+        bundle: parsed.data,
+        hasApiKey: Boolean(effectiveKey),
+        apiKeyFingerprint: fingerprintSecret(effectiveKey),
+        modelId,
+      });
+
+      if (!bypassCache) {
+        const cached = triageCache.get(cacheKey);
+        if (cached) {
+          res.setHeader('X-Cache', 'HIT');
+          res.json(cached);
+          return;
+        }
+      }
 
       const extraction = await extractWithGeminiOrFallback(parsed.data, { apiKey });
       const latencyMs = Math.max(1, Date.now() - startMs);
@@ -220,14 +317,21 @@ export function createApp(options: { rateLimitMax?: number } = {}) {
         latencyMs,
       });
       const payloads = compileSystemPayloads(extraction.extracted, result);
-
-      res.json({
+      const responseBody: CachedTriagePayload = {
         result,
         payloads,
         fallbackReason: extraction.fallbackReason,
-      });
+      };
+
+      // Cache live Gemini outputs and intentional deterministic runs; skip transient fallbacks so recovery succeeds immediately.
+      if (!effectiveKey || extraction.engineMode !== 'deterministic-fallback') {
+        triageCache.set(cacheKey, responseBody);
+      }
+
+      res.setHeader('X-Cache', 'MISS');
+      res.json(responseBody);
     } catch (err) {
-      if (err instanceof SignalValidationError) {
+      if (err instanceof SignalValidationError || err instanceof ApiKeyValidationError) {
         res.status(400).json({
           error: err.code,
           message: err.message,
@@ -241,18 +345,7 @@ export function createApp(options: { rateLimitMax?: number } = {}) {
     }
   });
 
-  // Serve built client assets when running in production / Cloud Run
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const distDir = path.resolve(__dirname, '../../dist');
-  const altDistDir = path.resolve(process.cwd(), 'dist');
-  const staticRoot = fs.existsSync(distDir) ? distDir : fs.existsSync(altDistDir) ? altDistDir : null;
-
-  if (staticRoot) {
-    app.use(express.static(staticRoot));
-    app.get('/{*splat}', (_req: Request, res: Response) => {
-      res.sendFile(path.join(staticRoot, 'index.html'));
-    });
-  }
+  mountStaticAssets(app);
 
   return app;
 }

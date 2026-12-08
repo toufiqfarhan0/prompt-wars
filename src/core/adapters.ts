@@ -19,85 +19,19 @@ function escapeXml(value: string): string {
 }
 
 function toCapDateTime(isoTimestamp: string): string {
-  // OASIS CAP v1.2 XSD dateTime requires explicit numeric timezone offset (+00:00, not Z)
   const parsed = new Date(isoTimestamp);
   const safeIso = Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
   return safeIso.replace(/\.\d{3}Z$/, '+00:00').replace(/Z$/, '+00:00');
 }
 
-export function compileFhirR4Bundle(
+function buildObservationEntries(
   extracted: ExtractedSignalBundle,
-  result: VerificationResult
-): FhirR4Bundle {
+  patientFullUrl: string
+): FhirR4Bundle['entry'] {
   const entries: FhirR4Bundle['entry'] = [];
-  const patientId = `patient-${result.packetId.toLowerCase()}`;
-  const patientFullUrl = `urn:uuid:${patientId}`;
+  const { systolicBp, diastolicBp, spo2Percent, heartRateBpm } = extracted.vitals;
 
-  entries.push({
-    fullUrl: patientFullUrl,
-    resource: {
-      resourceType: 'Patient',
-      id: patientId,
-      name: [{ text: extracted.patientName || 'Unidentified Subject / Civic Incident' }],
-      address: extracted.location ? [{ text: extracted.location }] : [],
-    },
-  });
-
-  extracted.allergies.forEach((allergy, idx) => {
-    entries.push({
-      fullUrl: `urn:uuid:allergy-${idx + 1}`,
-      resource: {
-        resourceType: 'AllergyIntolerance',
-        id: `allergy-${idx + 1}`,
-        clinicalStatus: {
-          coding: [
-            {
-              system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical',
-              code: 'active',
-            },
-          ],
-        },
-        criticality: 'high',
-        code: { text: allergy },
-        patient: { reference: patientFullUrl },
-      },
-    });
-  });
-
-  extracted.activeMedications.forEach((med, idx) => {
-    entries.push({
-      fullUrl: `urn:uuid:med-active-${idx + 1}`,
-      resource: {
-        resourceType: 'MedicationStatement',
-        id: `med-active-${idx + 1}`,
-        status: 'active',
-        medicationCodeableConcept: { text: med },
-        subject: { reference: patientFullUrl },
-      },
-    });
-  });
-
-  extracted.conditions.forEach((cond, idx) => {
-    entries.push({
-      fullUrl: `urn:uuid:condition-${idx + 1}`,
-      resource: {
-        resourceType: 'Condition',
-        id: `condition-${idx + 1}`,
-        clinicalStatus: {
-          coding: [
-            {
-              system: 'http://terminology.hl7.org/CodeSystem/condition-clinical',
-              code: 'active',
-            },
-          ],
-        },
-        code: { text: cond },
-        subject: { reference: patientFullUrl },
-      },
-    });
-  });
-
-  if (extracted.vitals.systolicBp !== undefined && extracted.vitals.diastolicBp !== undefined) {
+  if (systolicBp !== undefined && diastolicBp !== undefined) {
     entries.push({
       fullUrl: 'urn:uuid:obs-bp',
       resource: {
@@ -107,20 +41,14 @@ export function compileFhirR4Bundle(
         code: { text: 'Blood Pressure' },
         subject: { reference: patientFullUrl },
         component: [
-          {
-            code: { text: 'Systolic' },
-            valueQuantity: { value: extracted.vitals.systolicBp, unit: 'mmHg' },
-          },
-          {
-            code: { text: 'Diastolic' },
-            valueQuantity: { value: extracted.vitals.diastolicBp, unit: 'mmHg' },
-          },
+          { code: { text: 'Systolic' }, valueQuantity: { value: systolicBp, unit: 'mmHg' } },
+          { code: { text: 'Diastolic' }, valueQuantity: { value: diastolicBp, unit: 'mmHg' } },
         ],
       },
     });
   }
 
-  if (extracted.vitals.spo2Percent !== undefined) {
+  if (spo2Percent !== undefined) {
     entries.push({
       fullUrl: 'urn:uuid:obs-spo2',
       resource: {
@@ -129,12 +57,12 @@ export function compileFhirR4Bundle(
         status: 'final',
         code: { text: 'Oxygen Saturation (SpO2)' },
         subject: { reference: patientFullUrl },
-        valueQuantity: { value: extracted.vitals.spo2Percent, unit: '%' },
+        valueQuantity: { value: spo2Percent, unit: '%' },
       },
     });
   }
 
-  if (extracted.vitals.heartRateBpm !== undefined) {
+  if (heartRateBpm !== undefined) {
     entries.push({
       fullUrl: 'urn:uuid:obs-hr',
       resource: {
@@ -146,10 +74,16 @@ export function compileFhirR4Bundle(
           text: 'Heart Rate',
         },
         subject: { reference: patientFullUrl },
-        valueQuantity: { value: extracted.vitals.heartRateBpm, unit: 'beats/min' },
+        valueQuantity: { value: heartRateBpm, unit: 'beats/min' },
       },
     });
   }
+
+  return entries;
+}
+
+function buildSafetyEntries(result: VerificationResult, patientFullUrl: string): FhirR4Bundle['entry'] {
+  const entries: FhirR4Bundle['entry'] = [];
 
   result.findings.forEach((finding, idx) => {
     entries.push({
@@ -197,6 +131,66 @@ export function compileFhirR4Bundle(
     });
   });
 
+  return entries;
+}
+
+/** Compiles verified clinical/civic state into an HL7 FHIR R4 Collection Bundle. */
+export function compileFhirR4Bundle(
+  extracted: ExtractedSignalBundle,
+  result: VerificationResult
+): FhirR4Bundle {
+  const patientId = `patient-${result.packetId.toLowerCase()}`;
+  const patientFullUrl = `urn:uuid:${patientId}`;
+
+  const entries: FhirR4Bundle['entry'] = [
+    {
+      fullUrl: patientFullUrl,
+      resource: {
+        resourceType: 'Patient',
+        id: patientId,
+        name: [{ text: extracted.patientName || 'Unidentified Subject / Civic Incident' }],
+        address: extracted.location ? [{ text: extracted.location }] : [],
+      },
+    },
+    ...extracted.allergies.map((allergy, idx) => ({
+      fullUrl: `urn:uuid:allergy-${idx + 1}`,
+      resource: {
+        resourceType: 'AllergyIntolerance',
+        id: `allergy-${idx + 1}`,
+        clinicalStatus: {
+          coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }],
+        },
+        criticality: 'high',
+        code: { text: allergy },
+        patient: { reference: patientFullUrl },
+      },
+    })),
+    ...extracted.activeMedications.map((med, idx) => ({
+      fullUrl: `urn:uuid:med-active-${idx + 1}`,
+      resource: {
+        resourceType: 'MedicationStatement',
+        id: `med-active-${idx + 1}`,
+        status: 'active',
+        medicationCodeableConcept: { text: med },
+        subject: { reference: patientFullUrl },
+      },
+    })),
+    ...extracted.conditions.map((cond, idx) => ({
+      fullUrl: `urn:uuid:condition-${idx + 1}`,
+      resource: {
+        resourceType: 'Condition',
+        id: `condition-${idx + 1}`,
+        clinicalStatus: {
+          coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-clinical', code: 'active' }],
+        },
+        code: { text: cond },
+        subject: { reference: patientFullUrl },
+      },
+    })),
+    ...buildObservationEntries(extracted, patientFullUrl),
+    ...buildSafetyEntries(result, patientFullUrl),
+  ];
+
   return {
     resourceType: 'Bundle',
     id: `bundle-${result.packetId.toLowerCase()}`,
@@ -206,6 +200,7 @@ export function compileFhirR4Bundle(
   };
 }
 
+/** Compiles verified triage state into an OASIS Common Alerting Protocol v1.2 JSON and XML pair. */
 export function compileOasisCapAlert(
   extracted: ExtractedSignalBundle,
   result: VerificationResult
@@ -216,35 +211,24 @@ export function compileOasisCapAlert(
     disaster: 'Rescue',
     civic: 'Safety',
   };
-
   const severityMap: Record<VerificationResult['severity'], OasisCapAlert['info']['severity']> = {
     P1_CRITICAL: 'Extreme',
     P2_URGENT: 'Severe',
     P3_STANDARD: 'Moderate',
   };
-
   const urgencyMap: Record<VerificationResult['severity'], OasisCapAlert['info']['urgency']> = {
     P1_CRITICAL: 'Immediate',
     P2_URGENT: 'Immediate',
     P3_STANDARD: 'Expected',
   };
 
-  const certainty: OasisCapAlert['info']['certainty'] =
-    result.safetyStatus === 'NEEDS_HUMAN_CHECK' ? 'Possible' : 'Observed';
-
   const scope: OasisCapAlert['scope'] =
     extracted.domain === 'medical' || extracted.domain === 'maternal' ? 'Restricted' : 'Public';
-
-  const instructionLines = result.verifiedActions
-    .slice(0, 4)
-    .map((a, i) => `${i + 1}. [${a.role}] ${a.title}: ${a.detail}`);
-
-  const sentFormatted = toCapDateTime(result.generatedAt);
 
   const capAlert: OasisCapAlert = {
     identifier: result.packetId,
     sender: 'relay-triage-bridge@local.dispatch',
-    sent: sentFormatted,
+    sent: toCapDateTime(result.generatedAt),
     status: 'Actual',
     msgType: 'Alert',
     scope,
@@ -253,17 +237,18 @@ export function compileOasisCapAlert(
       event: `${extracted.domain.toUpperCase()} ${result.severity}`,
       urgency: urgencyMap[result.severity],
       severity: severityMap[result.severity],
-      certainty,
+      certainty: result.safetyStatus === 'NEEDS_HUMAN_CHECK' ? 'Possible' : 'Observed',
       headline: `${result.severity} | ${result.summary}`,
       description: `${result.responderScript}${
         result.blockedActions.length > 0
           ? ` Blocked unsafe actions: ${result.blockedActions.map((b) => b.title).join('; ')}.`
           : ''
       }`,
-      instruction: instructionLines.join('\n'),
-      area: {
-        areaDesc: extracted.location || 'Unspecified Incident Perimeter',
-      },
+      instruction: result.verifiedActions
+        .slice(0, 4)
+        .map((a, i) => `${i + 1}. [${a.role}] ${a.title}: ${a.detail}`)
+        .join('\n'),
+      area: { areaDesc: extracted.location || 'Unspecified Incident Perimeter' },
       parameter: [
         { valueName: 'SafetyGateStatus', value: result.safetyStatus },
         { valueName: 'EngineMode', value: result.engineMode },
@@ -305,6 +290,7 @@ export function compileOasisCapAlert(
   return { capAlert, capXml };
 }
 
+/** Compiles both HL7 FHIR R4 and OASIS CAP v1.2 payloads for a verified triage result. */
 export function compileSystemPayloads(
   extracted: ExtractedSignalBundle,
   result: VerificationResult

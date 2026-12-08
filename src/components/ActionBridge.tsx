@@ -9,6 +9,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import { memo } from 'react';
 import type { CompiledSystemPayloads, VerificationResult } from '../core/types.js';
 import { SystemPayloadsPanel } from './SystemPayloadsPanel.js';
 
@@ -23,7 +24,11 @@ interface ActionBridgeProps {
   onRetry: () => void;
 }
 
-export function ActionBridge({
+/**
+ * Right-pane triage bridge rendering deterministic safety status, blocked directives,
+ * role-grouped interactive action checklists, and interoperability payload tabs.
+ */
+export const ActionBridge = memo(function ActionBridge({
   result,
   payloads,
   loading,
@@ -124,6 +129,7 @@ export function ActionBridge({
     <section
       aria-labelledby="bridge-heading"
       aria-live="polite"
+      aria-busy={loading}
       className="rounded-md border p-4 sm:p-5"
       style={{
         backgroundColor: 'var(--surface)',
@@ -368,4 +374,4 @@ export function ActionBridge({
       <SystemPayloadsPanel result={result} payloads={payloads} />
     </section>
   );
-}
+});

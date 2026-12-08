@@ -1,4 +1,6 @@
 import type {
+  ActionRole,
+  DomainVertical,
   EngineMode,
   ExtractedSignalBundle,
   SafetyFinding,
@@ -9,6 +11,7 @@ import type {
   VerifiedAction,
 } from './types.js';
 
+/** Validation error raised when an input signal bundle violates size or emptiness bounds. */
 export class SignalValidationError extends Error {
   readonly code: 'EMPTY_SIGNAL_BUNDLE' | 'PAYLOAD_TOO_LARGE';
 
@@ -29,17 +32,21 @@ const PENICILLIN_CLASS = [
   'augmentin',
   'ampicillin',
   'piperacillin',
-];
+] as const;
 
-const SULFA_CLASS = ['sulfa', 'sulfonamide', 'sulfamethoxazole', 'bactrim', 'tmp-smx'];
-
-const NSAID_CLASS = ['nsaid', 'aspirin', 'ibuprofen', 'naproxen', 'ketorolac', 'diclofenac'];
-
-const ANTICOAGULANT_CLASS = ['warfarin', 'coumadin', 'apixaban', 'rivaroxaban', 'heparin', 'enoxaparin'];
-
-const TERATOGEN_CLASS = ['lisinopril', 'enalapril', 'ramipril', 'warfarin', 'isotretinoin', 'methotrexate'];
-
+const SULFA_CLASS = ['sulfa', 'sulfonamide', 'sulfamethoxazole', 'bactrim', 'tmp-smx'] as const;
+const NSAID_CLASS = ['nsaid', 'aspirin', 'ibuprofen', 'naproxen', 'ketorolac', 'diclofenac'] as const;
+const ANTICOAGULANT_CLASS = ['warfarin', 'coumadin', 'apixaban', 'rivaroxaban', 'heparin', 'enoxaparin'] as const;
+const TERATOGEN_CLASS = ['lisinopril', 'enalapril', 'ramipril', 'warfarin', 'isotretinoin', 'methotrexate'] as const;
 const CORRIDOR_TYPE_WORDS = ['underpass', 'flyover', 'highway', 'bridge', 'tunnel'] as const;
+
+const DRUG_CLASSES = [
+  PENICILLIN_CLASS,
+  SULFA_CLASS,
+  NSAID_CLASS,
+  ANTICOAGULANT_CLASS,
+  TERATOGEN_CLASS,
+] as const;
 
 function normalizeToken(value: string): string {
   return value.trim().toLowerCase();
@@ -53,17 +60,17 @@ function matchesClass(item: string, vocab: readonly string[]): boolean {
 function extractOrderMatchKeys(order: string): string[] {
   const norm = normalizeToken(order);
   const keys = new Set<string>([norm]);
-  // Add base drug stem (strip dosage units like "500mg", "625 mg", "iv", "bd") so dosage-omitted actions still block
   const stem = norm
     .replace(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu)\b/gi, '')
     .replace(/\b(?:iv|po|im|bd|od|tid|qid|prn|sos|daily|stat)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
+
   if (stem.length >= 4) keys.add(stem);
   for (const token of stem.split(/[^a-z0-9]+/)) {
     if (token.length >= 5) keys.add(token);
   }
-  for (const vocab of [PENICILLIN_CLASS, SULFA_CLASS, NSAID_CLASS, ANTICOAGULANT_CLASS, TERATOGEN_CLASS]) {
+  for (const vocab of DRUG_CLASSES) {
     if (matchesClass(norm, vocab)) {
       for (const term of vocab) {
         if (norm.includes(term) && term.length >= 4) keys.add(term);
@@ -79,12 +86,12 @@ function corridorTokens(corridor: string): string[] {
     .filter((token) => token.length >= 4 && token !== 'road' && token !== 'route' && token !== 'near');
 }
 
-function corridorsOverlap(a: string, b: string): boolean {
+/** Determines whether two corridor descriptions refer to the same physical segment. */
+export function corridorsOverlap(a: string, b: string): boolean {
   const normA = normalizeToken(a);
   const normB = normalizeToken(b);
   if (!normA || !normB) return false;
 
-  // Distinguish elevated flyover vs submerged underpass/tunnel/bridge at the same intersection
   const typesA = CORRIDOR_TYPE_WORDS.filter((w) => normA.includes(w));
   const typesB = CORRIDOR_TYPE_WORDS.filter((w) => normB.includes(w));
   if (typesA.length > 0 && typesB.length > 0 && !typesA.some((t) => typesB.includes(t))) {
@@ -98,6 +105,7 @@ function corridorsOverlap(a: string, b: string): boolean {
   return shared.length >= 2 || (shared.length === 1 && shared[0].length >= 6);
 }
 
+/** Validates that a SignalBundle contains non-empty input and stays within size limits. */
 export function assertValidSignalBundle(bundle: SignalBundle): void {
   const attachmentTextLen = (bundle.attachments ?? []).reduce(
     (sum, att) => sum + (att.extractedText?.trim().length ?? 0),
@@ -115,7 +123,6 @@ export function assertValidSignalBundle(bundle: SignalBundle): void {
       'Provide at least one unstructured signal (text, voice transcript, telemetry, or attachment).'
     );
   }
-
   if (combinedLength > MAX_TOTAL_TEXT_CHARS) {
     throw new SignalValidationError(
       'PAYLOAD_TOO_LARGE',
@@ -124,110 +131,95 @@ export function assertValidSignalBundle(bundle: SignalBundle): void {
   }
 }
 
-export function evaluateSafetyGate(
+function checkDrugAllergies(
   extracted: ExtractedSignalBundle,
-  options: {
-    engineMode: EngineMode;
-    latencyMs?: number;
-    packetId?: string;
-    generatedAt?: string;
-  }
-): VerificationResult {
-  const findings: SafetyFinding[] = [];
-  const needsConfirmation = new Set<string>(extracted.missingCriticalFields);
-  const blockedOrderPatterns = new Set<string>();
-  const blockedCorridors: string[] = [];
-
-  const addBlockedOrder = (drug: string) => {
-    for (const key of extractOrderMatchKeys(drug)) {
-      blockedOrderPatterns.add(key);
-    }
-  };
-
-  // 1. Drug-Allergy Cross-Check
+  addBlockedOrder: (drug: string) => void,
+  findings: SafetyFinding[]
+): void {
   for (const allergy of extracted.allergies) {
     for (const order of extracted.proposedOrders) {
-      const pcnConflict = matchesClass(allergy, PENICILLIN_CLASS) && matchesClass(order, PENICILLIN_CLASS);
-      const sulfaConflict = matchesClass(allergy, SULFA_CLASS) && matchesClass(order, SULFA_CLASS);
-      const nsaidConflict = matchesClass(allergy, NSAID_CLASS) && matchesClass(order, NSAID_CLASS);
-      const directMatch = normalizeToken(allergy) === normalizeToken(order);
+      const conflict =
+        (matchesClass(allergy, PENICILLIN_CLASS) && matchesClass(order, PENICILLIN_CLASS)) ||
+        (matchesClass(allergy, SULFA_CLASS) && matchesClass(order, SULFA_CLASS)) ||
+        (matchesClass(allergy, NSAID_CLASS) && matchesClass(order, NSAID_CLASS)) ||
+        normalizeToken(allergy) === normalizeToken(order);
 
-      if (pcnConflict || sulfaConflict || nsaidConflict || directMatch) {
-        addBlockedOrder(order);
-        findings.push({
-          id: `FIND-ALLERGY-${findings.length + 1}`,
-          code: 'DRUG_ALLERGY_CONFLICT',
-          severity: 'BLOCKER',
-          title: `Contraindicated order blocked: ${order}`,
-          rationale: `Proposed medication "${order}" cross-reacts with documented allergy "${allergy}". Administration risks anaphylaxis.`,
-          conflictingItems: [order, allergy],
-          remediation: `Hold ${order} immediately and substitute a non-cross-reactive regimen after clinician review.`,
-          sourceRef: `allergy:${allergy} vs order:${order}`,
-        });
-      }
+      if (!conflict) continue;
+      addBlockedOrder(order);
+      findings.push({
+        id: `FIND-ALLERGY-${findings.length + 1}`,
+        code: 'DRUG_ALLERGY_CONFLICT',
+        severity: 'BLOCKER',
+        title: `Contraindicated order blocked: ${order}`,
+        rationale: `Proposed medication "${order}" cross-reacts with documented allergy "${allergy}". Administration risks anaphylaxis.`,
+        conflictingItems: [order, allergy],
+        remediation: `Hold ${order} immediately and substitute a non-cross-reactive regimen after clinician review.`,
+        sourceRef: `allergy:${allergy} vs order:${order}`,
+      });
     }
   }
+}
 
-  // 2. Bidirectional Anticoagulant + NSAID Bleed Risk
+function checkBleedInteractions(
+  extracted: ExtractedSignalBundle,
+  addBlockedOrder: (drug: string) => void,
+  findings: SafetyFinding[]
+): void {
   const proposedCoags = extracted.proposedOrders.filter((m) => matchesClass(m, ANTICOAGULANT_CLASS));
   const proposedNsaids = extracted.proposedOrders.filter((m) => matchesClass(m, NSAID_CLASS));
-  const activeCoags = extracted.activeMedications.filter((m) => matchesClass(m, ANTICOAGULANT_CLASS));
-  const activeNsaids = extracted.activeMedications.filter((m) => matchesClass(m, NSAID_CLASS));
-  const hasBleedCondition = extracted.conditions.some((c) => /bleed|hemorrhage|ulcer|melena/i.test(c));
+  const allCoags = [...proposedCoags, ...extracted.activeMedications.filter((m) => matchesClass(m, ANTICOAGULANT_CLASS))];
+  const allNsaids = [...proposedNsaids, ...extracted.activeMedications.filter((m) => matchesClass(m, NSAID_CLASS))];
+  if (allCoags.length === 0 || allNsaids.length === 0) return;
 
-  const allCoags = [...proposedCoags, ...activeCoags];
-  const allNsaids = [...proposedNsaids, ...activeNsaids];
+  for (const med of [...proposedNsaids, ...proposedCoags]) addBlockedOrder(med);
+  const hasBleed = extracted.conditions.some((c) => /bleed|hemorrhage|ulcer|melena/i.test(c));
+  const coag = allCoags[0];
+  const nsaid = allNsaids[0];
 
-  if (allCoags.length > 0 && allNsaids.length > 0) {
-    const coag = allCoags[0];
-    const nsaid = allNsaids[0];
-    for (const pNsaid of proposedNsaids) addBlockedOrder(pNsaid);
-    for (const pCoag of proposedCoags) addBlockedOrder(pCoag);
+  findings.push({
+    id: `FIND-BLEED-${findings.length + 1}`,
+    code: 'DRUG_INTERACTION_BLEED_RISK',
+    severity: hasBleed ? 'BLOCKER' : 'WARNING',
+    title: `Major hemorrhage interaction: ${nsaid} + ${coag}`,
+    rationale: `Concurrent ${nsaid} with anticoagulant ${coag} elevates acute bleeding risk.`,
+    conflictingItems: [nsaid, coag],
+    remediation: `Hold ${proposedCoags.length > 0 ? coag : nsaid} until a physician reviews the coagulation panel.`,
+    sourceRef: `med:${coag} + med:${nsaid}`,
+  });
+}
 
-    findings.push({
-      id: `FIND-BLEED-${findings.length + 1}`,
-      code: 'DRUG_INTERACTION_BLEED_RISK',
-      severity: hasBleedCondition ? 'BLOCKER' : 'WARNING',
-      title: `Major hemorrhage interaction: ${nsaid} + ${coag}`,
-      rationale: `Concurrent ${nsaid} with anticoagulant ${coag} elevates acute bleeding risk.`,
-      conflictingItems: [nsaid, coag],
-      remediation: `Hold ${proposedCoags.length > 0 ? coag : nsaid} until a physician reviews the coagulation panel.`,
-      sourceRef: `med:${coag} + med:${nsaid}`,
-    });
-  }
-
-  // 3. Pregnancy Teratogen Check
+function checkPregnancyAndRenal(
+  extracted: ExtractedSignalBundle,
+  addBlockedOrder: (drug: string) => void,
+  findings: SafetyFinding[]
+): void {
   const isPregnant =
     (extracted.vitals.gestationWeeks !== undefined && extracted.vitals.gestationWeeks > 0) ||
     extracted.conditions.some((c) => /pregnan|gestation|eclampsia|obstetric/i.test(c));
 
   if (isPregnant) {
     for (const med of [...extracted.proposedOrders, ...extracted.activeMedications]) {
-      if (matchesClass(med, TERATOGEN_CLASS)) {
-        addBlockedOrder(med);
-        findings.push({
-          id: `FIND-PREG-${findings.length + 1}`,
-          code: 'PREGNANCY_TERATOGEN_CONFLICT',
-          severity: 'BLOCKER',
-          title: `Pregnancy contraindication: ${med}`,
-          rationale: `${med} is contraindicated during pregnancy/gestation due to fetal toxicity risk.`,
-          conflictingItems: [med, 'Pregnancy / Gestation'],
-          remediation: `Discontinue ${med} and transition to pregnancy-safe obstetric protocol (labetalol/nifedipine/MgSO4 as indicated).`,
-          sourceRef: `pregnancy + med:${med}`,
-        });
-      }
+      if (!matchesClass(med, TERATOGEN_CLASS)) continue;
+      addBlockedOrder(med);
+      findings.push({
+        id: `FIND-PREG-${findings.length + 1}`,
+        code: 'PREGNANCY_TERATOGEN_CONFLICT',
+        severity: 'BLOCKER',
+        title: `Pregnancy contraindication: ${med}`,
+        rationale: `${med} is contraindicated during pregnancy/gestation due to fetal toxicity risk.`,
+        conflictingItems: [med, 'Pregnancy / Gestation'],
+        remediation: `Discontinue ${med} and transition to pregnancy-safe obstetric protocol (labetalol/nifedipine/MgSO4 as indicated).`,
+        sourceRef: `pregnancy + med:${med}`,
+      });
     }
   }
 
-  // 4. Renal / Contrast + Metformin Check
-  const hasRenalOrContrast = extracted.conditions.some((c) => /renal|kidney|ckd|contrast|egfr/i.test(c));
+  const hasRenal = extracted.conditions.some((c) => /renal|kidney|ckd|contrast|egfr/i.test(c));
   const metforminMed = [...extracted.proposedOrders, ...extracted.activeMedications].find((m) =>
     /metformin/i.test(m)
   );
-  if (hasRenalOrContrast && metforminMed) {
-    if (extracted.proposedOrders.some((m) => /metformin/i.test(m))) {
-      addBlockedOrder(metforminMed);
-    }
+  if (hasRenal && metforminMed) {
+    if (extracted.proposedOrders.some((m) => /metformin/i.test(m))) addBlockedOrder(metforminMed);
     findings.push({
       id: `FIND-RENAL-${findings.length + 1}`,
       code: 'RENAL_METFORMIN_CONTRAINDICATION',
@@ -239,17 +231,18 @@ export function evaluateSafetyGate(
       sourceRef: `renal + med:${metforminMed}`,
     });
   }
+}
 
-  // 5. Pediatric Weight Verification Gate (blocks unweighed pediatric dosing orders)
-  if (
-    extracted.vitals.ageYears !== undefined &&
-    extracted.vitals.ageYears < 12 &&
-    extracted.vitals.weightKg === undefined &&
-    extracted.proposedOrders.length > 0
-  ) {
-    for (const order of extracted.proposedOrders) {
-      addBlockedOrder(order);
-    }
+function checkPediatricAndVitals(
+  extracted: ExtractedSignalBundle,
+  addBlockedOrder: (drug: string) => void,
+  findings: SafetyFinding[],
+  needsConfirmation: Set<string>
+): void {
+  const { ageYears, weightKg, systolicBp, diastolicBp, spo2Percent, heartRateBpm } = extracted.vitals;
+
+  if (ageYears !== undefined && ageYears < 12 && weightKg === undefined && extracted.proposedOrders.length > 0) {
+    for (const order of extracted.proposedOrders) addBlockedOrder(order);
     const msg = 'Pediatric patient weight (kg) missing for weight-based medication dosing';
     needsConfirmation.add(msg);
     findings.push({
@@ -258,40 +251,40 @@ export function evaluateSafetyGate(
       severity: 'BLOCKER',
       title: 'Pediatric dosing blocked pending weight (kg)',
       rationale: msg,
-      conflictingItems: [`Age ${extracted.vitals.ageYears}y`, 'Missing weight (kg)'],
+      conflictingItems: [`Age ${ageYears}y`, 'Missing weight (kg)'],
       remediation: 'Obtain measured patient weight in kg before administering any proposed pediatric medication.',
       sourceRef: 'vitals:ageYears without weightKg',
     });
   }
 
-  // 6. Critical Vital Sign Thresholds
-  const { systolicBp, diastolicBp, spo2Percent, heartRateBpm } = extracted.vitals;
-  const severeHypertension =
-    (systolicBp !== undefined && systolicBp >= 160) ||
-    (diastolicBp !== undefined && diastolicBp >= 110);
+  const severeBp = (systolicBp !== undefined && systolicBp >= 160) || (diastolicBp !== undefined && diastolicBp >= 110);
   const hypoxia = spo2Percent !== undefined && spo2Percent < 90;
   const extremeHr = heartRateBpm !== undefined && (heartRateBpm > 130 || heartRateBpm < 45);
+  if (!severeBp && !hypoxia && !extremeHr) return;
 
-  if (severeHypertension || hypoxia || extremeHr) {
-    const details: string[] = [];
-    if (severeHypertension) details.push(`BP ${systolicBp ?? '?'}/${diastolicBp ?? '?'} mmHg`);
-    if (hypoxia) details.push(`SpO2 ${spo2Percent}%`);
-    if (extremeHr) details.push(`HR ${heartRateBpm} bpm`);
+  const details: string[] = [];
+  if (severeBp) details.push(`BP ${systolicBp ?? '?'}/${diastolicBp ?? '?'} mmHg`);
+  if (hypoxia) details.push(`SpO2 ${spo2Percent}%`);
+  if (extremeHr) details.push(`HR ${heartRateBpm} bpm`);
 
-    findings.push({
-      id: `FIND-VITAL-${findings.length + 1}`,
-      code: 'CRITICAL_VITAL_THRESHOLD',
-      severity: 'BLOCKER',
-      title: `Critical physiological threshold breached (${details.join(', ')})`,
-      rationale:
-        'Measured vitals cross immediate life-threat thresholds requiring P1 emergency intervention.',
-      conflictingItems: [details.join(', '), 'Safe baseline threshold'],
-      remediation: 'Trigger immediate P1 emergency stabilization and priority transport.',
-      sourceRef: `vitals:${details.join('|')}`,
-    });
-  }
+  findings.push({
+    id: `FIND-VITAL-${findings.length + 1}`,
+    code: 'CRITICAL_VITAL_THRESHOLD',
+    severity: 'BLOCKER',
+    title: `Critical physiological threshold breached (${details.join(', ')})`,
+    rationale: 'Measured vitals cross immediate life-threat thresholds requiring P1 emergency intervention.',
+    conflictingItems: [details.join(', '), 'Safe baseline threshold'],
+    remediation: 'Trigger immediate P1 emergency stabilization and priority transport.',
+    sourceRef: `vitals:${details.join('|')}`,
+  });
+}
 
-  // 7. Route & Hazard Verification (Disaster / Traffic / Civic)
+function checkRoutesAndHazards(
+  extracted: ExtractedSignalBundle,
+  blockedCorridors: string[],
+  findings: SafetyFinding[],
+  needsConfirmation: Set<string>
+): void {
   for (const hazard of extracted.hazards) {
     if (/recall|contaminat|batch|lot/i.test(hazard.type)) {
       findings.push({
@@ -308,8 +301,7 @@ export function evaluateSafetyGate(
     }
 
     if (!hazard.corroboratedByTelemetry) {
-      const confMsg = `Corroborate unverified field report: ${hazard.type} near ${hazard.corridor}`;
-      needsConfirmation.add(confMsg);
+      needsConfirmation.add(`Corroborate unverified field report: ${hazard.type} near ${hazard.corridor}`);
       findings.push({
         id: `FIND-RUMOR-${findings.length + 1}`,
         code: 'UNCORROBORATED_RUMOR',
@@ -324,27 +316,32 @@ export function evaluateSafetyGate(
     }
 
     for (const route of extracted.proposedRoutes) {
-      if (corridorsOverlap(route.corridor, hazard.corridor)) {
-        blockedCorridors.push(normalizeToken(route.corridor));
-        findings.push({
-          id: `FIND-ROUTE-${findings.length + 1}`,
-          code: 'ROUTE_HAZARD_BLOCKED',
-          severity: 'BLOCKER',
-          title: `Dispatch corridor blocked: ${route.corridor}`,
-          rationale: `Proposed route (${route.origin} -> ${route.destination} via ${route.corridor}) intersects reported ${hazard.type} hazard.`,
-          conflictingItems: [route.corridor, hazard.type],
-          remediation: `Reroute emergency units around ${hazard.corridor} via verified elevated arterial bypass.`,
-          sourceRef: `route:${route.corridor} vs hazard:${hazard.corridor}`,
-        });
-      }
+      if (!corridorsOverlap(route.corridor, hazard.corridor)) continue;
+      blockedCorridors.push(normalizeToken(route.corridor));
+      findings.push({
+        id: `FIND-ROUTE-${findings.length + 1}`,
+        code: 'ROUTE_HAZARD_BLOCKED',
+        severity: 'BLOCKER',
+        title: `Dispatch corridor blocked: ${route.corridor}`,
+        rationale: `Proposed route (${route.origin} -> ${route.destination} via ${route.corridor}) intersects reported ${hazard.type} hazard.`,
+        conflictingItems: [route.corridor, hazard.type],
+        remediation: `Reroute emergency units around ${hazard.corridor} via verified elevated arterial bypass.`,
+        sourceRef: `route:${route.corridor} vs hazard:${hazard.corridor}`,
+      });
     }
   }
+}
 
-  // Partition candidate actions into strictly disjoint verifiedActions and blockedActions
+function partitionActions(
+  extracted: ExtractedSignalBundle,
+  findings: SafetyFinding[],
+  blockedOrderList: string[],
+  blockedCorridors: string[],
+  needsConfirmation: Set<string>
+): { verifiedActions: VerifiedAction[]; blockedActions: VerifiedAction[] } {
   const verifiedActions: VerifiedAction[] = [];
   const blockedActions: VerifiedAction[] = [];
   const seenIds = new Set<string>();
-  const blockedOrderList = Array.from(blockedOrderPatterns);
 
   for (const candidate of extracted.candidateActions) {
     const id = seenIds.has(candidate.id)
@@ -354,8 +351,7 @@ export function evaluateSafetyGate(
 
     const hay = normalizeToken(`${candidate.title} ${candidate.detail}`);
     const isMitigation = /\b(?:avoid|bypass|reroute|halt|hold|stop|discontinue|block)\b/i.test(hay);
-    const orderBlocked =
-      !isMitigation && blockedOrderList.some((pat) => pat.length >= 4 && hay.includes(pat));
+    const orderBlocked = !isMitigation && blockedOrderList.some((pat) => pat.length >= 4 && hay.includes(pat));
     const routeBlocked =
       !isMitigation &&
       blockedCorridors.some((cor) => corridorsOverlap(hay, cor)) &&
@@ -389,27 +385,25 @@ export function evaluateSafetyGate(
     }
   }
 
-  // Inject mandatory remediation actions for every blocker finding
+  const remediationRole: ActionRole =
+    extracted.domain === 'disaster' || extracted.domain === 'civic' ? 'DISPATCH' : 'CLINICIAN';
   for (const finding of findings) {
-    if (finding.severity === 'BLOCKER') {
-      const remId = `ACT-REM-${finding.id}`;
-      if (!seenIds.has(remId)) {
-        seenIds.add(remId);
-        verifiedActions.unshift({
-          id: remId,
-          title: `Safety Override: ${finding.title}`,
-          detail: finding.remediation,
-          role: extracted.domain === 'disaster' || extracted.domain === 'civic' ? 'DISPATCH' : 'CLINICIAN',
-          priority: 1,
-          status: 'VERIFIED',
-          completed: false,
-          sourceRef: finding.sourceRef,
-        });
-      }
-    }
+    if (finding.severity !== 'BLOCKER') continue;
+    const remId = `ACT-REM-${finding.id}`;
+    if (seenIds.has(remId)) continue;
+    seenIds.add(remId);
+    verifiedActions.unshift({
+      id: remId,
+      title: `Safety Override: ${finding.title}`,
+      detail: finding.remediation,
+      role: remediationRole,
+      priority: 1,
+      status: 'VERIFIED',
+      completed: false,
+      sourceRef: finding.sourceRef,
+    });
   }
 
-  // Ensure liveness: every non-empty bundle yields at least one verified action or explicit human check
   if (verifiedActions.length === 0 && blockedActions.length === 0) {
     needsConfirmation.add('Input lacked specific clinical or civic directives; human operator triage required.');
     verifiedActions.push({
@@ -425,14 +419,25 @@ export function evaluateSafetyGate(
   }
 
   verifiedActions.sort((a, b) => a.priority - b.priority);
+  return { verifiedActions, blockedActions };
+}
 
+function computeSeverityAndStatus(
+  extracted: ExtractedSignalBundle,
+  findings: SafetyFinding[],
+  blockedActions: VerifiedAction[],
+  needsConfirmation: Set<string>
+): { severity: SeverityLevel; safetyStatus: VerificationStatus } {
   const hasBlocker = findings.some((f) => f.severity === 'BLOCKER') || blockedActions.length > 0;
+  const severeBp =
+    (extracted.vitals.systolicBp !== undefined && extracted.vitals.systolicBp >= 160) ||
+    (extracted.vitals.diastolicBp !== undefined && extracted.vitals.diastolicBp >= 110);
   const hasUrgent =
     extracted.conditions.some((c) => /chest|cardiac|stroke|flood|collapse|sepsis|bleed|anaphylaxis/i.test(c)) ||
     extracted.hazards.length > 0;
 
   let severity: SeverityLevel = 'P3_STANDARD';
-  if (hasBlocker || (extracted.domain === 'maternal' && severeHypertension)) {
+  if (hasBlocker || (extracted.domain === 'maternal' && severeBp)) {
     severity = 'P1_CRITICAL';
   } else if (hasUrgent || findings.length > 0) {
     severity = 'P2_URGENT';
@@ -445,6 +450,84 @@ export function evaluateSafetyGate(
     safetyStatus = 'NEEDS_HUMAN_CHECK';
   }
 
+  return { severity, safetyStatus };
+}
+
+function buildResponderScript(params: {
+  domain: DomainVertical;
+  severity: SeverityLevel;
+  location: string;
+  summary: string;
+  findings: SafetyFinding[];
+  verifiedActions: VerifiedAction[];
+}): string {
+  const priorityLabel =
+    params.severity === 'P1_CRITICAL'
+      ? 'Priority One Critical'
+      : params.severity === 'P2_URGENT'
+        ? 'Priority Two Urgent'
+        : 'Priority Three Standard';
+  const blockers = params.findings
+    .filter((f) => f.severity === 'BLOCKER')
+    .map((f) => f.title)
+    .join('; ');
+  const topSteps = params.verifiedActions
+    .slice(0, 3)
+    .map((a, idx) => `Step ${idx + 1}: ${a.title}.`)
+    .join(' ');
+
+  return [
+    `${priorityLabel} ${params.domain} relay from ${params.location || 'unspecified location'}.`,
+    params.summary,
+    blockers ? `Safety gate blocks triggered: ${blockers}.` : 'No blocking contradictions detected.',
+    topSteps,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * Evaluates extracted multimodal facts against deterministic clinical and civic safety rules.
+ * Guarantees disjoint verified/blocked action sets and P1 escalation on any blocking hazard.
+ */
+export function evaluateSafetyGate(
+  extracted: ExtractedSignalBundle,
+  options: {
+    engineMode: EngineMode;
+    latencyMs?: number;
+    packetId?: string;
+    generatedAt?: string;
+  }
+): VerificationResult {
+  const findings: SafetyFinding[] = [];
+  const needsConfirmation = new Set<string>(extracted.missingCriticalFields);
+  const blockedOrderPatterns = new Set<string>();
+  const blockedCorridors: string[] = [];
+
+  const addBlockedOrder = (drug: string) => {
+    for (const key of extractOrderMatchKeys(drug)) blockedOrderPatterns.add(key);
+  };
+
+  checkDrugAllergies(extracted, addBlockedOrder, findings);
+  checkBleedInteractions(extracted, addBlockedOrder, findings);
+  checkPregnancyAndRenal(extracted, addBlockedOrder, findings);
+  checkPediatricAndVitals(extracted, addBlockedOrder, findings, needsConfirmation);
+  checkRoutesAndHazards(extracted, blockedCorridors, findings, needsConfirmation);
+
+  const { verifiedActions, blockedActions } = partitionActions(
+    extracted,
+    findings,
+    Array.from(blockedOrderPatterns),
+    blockedCorridors,
+    needsConfirmation
+  );
+  const { severity, safetyStatus } = computeSeverityAndStatus(
+    extracted,
+    findings,
+    blockedActions,
+    needsConfirmation
+  );
+
   const confirmationList = Array.from(needsConfirmation);
   const responderScript = buildResponderScript({
     domain: extracted.domain,
@@ -453,7 +536,6 @@ export function evaluateSafetyGate(
     summary: extracted.summary,
     findings,
     verifiedActions,
-    blockedActions,
   });
 
   return {
@@ -478,40 +560,4 @@ export function evaluateSafetyGate(
       latencyMs: options.latencyMs ?? 12,
     },
   };
-}
-
-function buildResponderScript(params: {
-  domain: ExtractedSignalBundle['domain'];
-  severity: SeverityLevel;
-  location: string;
-  summary: string;
-  findings: SafetyFinding[];
-  verifiedActions: VerifiedAction[];
-  blockedActions: VerifiedAction[];
-}): string {
-  const priorityLabel =
-    params.severity === 'P1_CRITICAL'
-      ? 'Priority One Critical'
-      : params.severity === 'P2_URGENT'
-        ? 'Priority Two Urgent'
-        : 'Priority Three Standard';
-
-  const blockers = params.findings
-    .filter((f) => f.severity === 'BLOCKER')
-    .map((f) => f.title)
-    .join('; ');
-
-  const topSteps = params.verifiedActions
-    .slice(0, 3)
-    .map((a, idx) => `Step ${idx + 1}: ${a.title}.`)
-    .join(' ');
-
-  const parts = [
-    `${priorityLabel} ${params.domain} relay from ${params.location || 'unspecified location'}.`,
-    params.summary,
-    blockers ? `Safety gate blocks triggered: ${blockers}.` : 'No blocking contradictions detected.',
-    topSteps,
-  ];
-
-  return parts.filter(Boolean).join(' ');
 }

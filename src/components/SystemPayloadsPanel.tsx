@@ -1,6 +1,7 @@
-import { Check, Copy, Download, Volume2, VolumeX } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Volume2, VolumeX } from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledSystemPayloads, VerificationResult } from '../core/types.js';
+import { CodePayloadViewer } from './CodePayloadViewer.js';
 
 interface SystemPayloadsPanelProps {
   result: VerificationResult;
@@ -9,7 +10,11 @@ interface SystemPayloadsPanelProps {
 
 type TabKey = 'script' | 'fhir' | 'cap' | 'provenance';
 
-export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelProps) {
+/**
+ * Tabbed interoperability output panel rendering the dispatch voice script,
+ * HL7 FHIR R4 bundle, OASIS CAP v1.2 alert XML, and field provenance table.
+ */
+export const SystemPayloadsPanel = memo(function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('script');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
@@ -30,7 +35,7 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
     };
   }, []);
 
-  const handleCopy = async (label: string, content: string) => {
+  const handleCopy = useCallback(async (label: string, content: string) => {
     try {
       await navigator.clipboard.writeText(content);
       setCopiedKey(label);
@@ -39,9 +44,9 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
     } catch {
       setCopiedKey(null);
     }
-  };
+  }, []);
 
-  const handleDownload = (filename: string, content: string, mime: string) => {
+  const handleDownload = useCallback((filename: string, content: string, mime: string) => {
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -49,7 +54,14 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
     link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
-  };
+  }, []);
+
+  const handleCopyClick = useCallback(
+    (label: string, content: string) => {
+      void handleCopy(label, content);
+    },
+    [handleCopy]
+  );
 
   const handleToggleSpeech = () => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -67,8 +79,9 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
     window.speechSynthesis.speak(utterance);
   };
 
-  const fhirText = JSON.stringify(payloads.fhirBundle, null, 2);
+  const fhirText = useMemo(() => JSON.stringify(payloads.fhirBundle, null, 2), [payloads.fhirBundle]);
   const capText = payloads.capXml;
+  const packetSlug = result.packetId.toLowerCase();
 
   const tabs: Array<{ key: TabKey; label: string }> = [
     { key: 'script', label: 'Responder Script' },
@@ -192,87 +205,33 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
         )}
 
         {activeTab === 'fhir' && (
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold" style={{ color: 'var(--ink-muted)' }}>
-                HL7 FHIR R4 Collection Bundle (with DetectedIssue Safety Records)
-              </span>
-              <div className="no-print flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopy('fhir', fhirText)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium"
-                  style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-                >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{copiedKey === 'fhir' ? 'Copied' : 'Copy JSON'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleDownload(`${result.packetId.toLowerCase()}-fhir-r4.json`, fhirText, 'application/json')
-                  }
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium"
-                  style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Export</span>
-                </button>
-              </div>
-            </div>
-            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-            <pre tabIndex={0} aria-label="HL7 FHIR R4 JSON payload"
-              className="font-mono-data mt-3 max-h-72 overflow-auto rounded border p-3 text-xs leading-relaxed"
-              style={{
-                backgroundColor: 'var(--bg)',
-                borderColor: 'var(--border)',
-              }}
-            >
-              {fhirText}
-            </pre>
-          </div>
+          <CodePayloadViewer
+            payloadKey="fhir"
+            heading="HL7 FHIR R4 Collection Bundle (with DetectedIssue Safety Records)"
+            copyLabel="Copy JSON"
+            copied={copiedKey === 'fhir'}
+            content={fhirText}
+            filename={`${packetSlug}-fhir-r4.json`}
+            mimeType="application/json"
+            preAriaLabel="HL7 FHIR R4 JSON payload"
+            onCopy={handleCopyClick}
+            onDownload={handleDownload}
+          />
         )}
 
         {activeTab === 'cap' && (
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold" style={{ color: 'var(--ink-muted)' }}>
-                OASIS Common Alerting Protocol v1.2 XML Payload
-              </span>
-              <div className="no-print flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopy('cap', capText)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium"
-                  style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-                >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{copiedKey === 'cap' ? 'Copied' : 'Copy XML'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleDownload(`${result.packetId.toLowerCase()}-cap-v12.xml`, capText, 'application/xml')
-                  }
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium"
-                  style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Export</span>
-                </button>
-              </div>
-            </div>
-            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-            <pre tabIndex={0} aria-label="OASIS CAP v1.2 XML payload"
-              className="font-mono-data mt-3 max-h-72 overflow-auto rounded border p-3 text-xs leading-relaxed"
-              style={{
-                backgroundColor: 'var(--bg)',
-                borderColor: 'var(--border)',
-              }}
-            >
-              {capText}
-            </pre>
-          </div>
+          <CodePayloadViewer
+            payloadKey="cap"
+            heading="OASIS Common Alerting Protocol v1.2 XML Payload"
+            copyLabel="Copy XML"
+            copied={copiedKey === 'cap'}
+            content={capText}
+            filename={`${packetSlug}-cap-v12.xml`}
+            mimeType="application/xml"
+            preAriaLabel="OASIS CAP v1.2 XML payload"
+            onCopy={handleCopyClick}
+            onDownload={handleDownload}
+          />
         )}
 
         {activeTab === 'provenance' && (
@@ -324,4 +283,4 @@ export function SystemPayloadsPanel({ result, payloads }: SystemPayloadsPanelPro
       </div>
     </div>
   );
-}
+});

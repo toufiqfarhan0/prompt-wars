@@ -77,13 +77,14 @@ body {
 }
 
 .skip-link {
-  position: fixed;
+  position: absolute;
   left: max(1rem, env(safe-area-inset-left));
-  top: -6rem;
+  top: -120px;
   z-index: 50;
 }
 
 .skip-link:focus {
+  position: fixed;
   top: max(1rem, env(safe-area-inset-top));
 }
 

@@ -142,22 +142,27 @@ npm run verify:properties
 
 ### Automated unit, API, and accessibility suite
 
+32 automated tests across 7 test files verify core clinical safety invariants, adapters, fallback extraction, response caching, API security, and WCAG accessibility:
+
 | Suite | Coverage | Command |
 | --- | --- | --- |
-| Core Safety & Adapters (`src/core/safetyGate.test.ts`) | 9 tests: empty/oversized guards, allergy dosage bypass, bidirectional bleed risk, flyover vs underpass distinction, negation handling, FHIR/CAP compilation | `npm test` |
+| Core Safety (`src/core/safetyGate.test.ts`) | 9 tests: empty/oversized guards, allergy dosage bypass, bidirectional bleed risk, flyover vs underpass distinction, negation handling, end-to-end checks | `npm test` |
+| System Adapters (`src/core/adapters.test.ts`) | 2 tests: FHIR R4 `Observation` (LOINC `8867-4`), `DetectedIssue`, stopped `MedicationRequest`, `Task`, XML entity escaping, CAP v1.2 `+00:00` & `Restricted`/`Public` scope | `npm test` |
+| Fallback Extractor (`src/core/fallbackExtractor.test.ts`) | 3 tests: all 4 societal domains, vital/allergy negation boundary checks, duplicate directive suppression, sentence-level telemetry corroboration | `npm test` |
+| Response Cache (`server/cache.test.ts`) | 4 tests: non-reversible API key fingerprinting, incremental SHA-256 bundle hashing, LRU eviction at capacity, TTL expiration | `npm test` |
 | Gemini Extractor (`server/geminiExtractor.test.ts`) | 4 tests: no-key fallback, multimodal `inlineData` schema check, transient 503 retry, malformed JSON fallback | `npm test` |
-| Express API & Security (`server/index.test.ts`) | 7 tests: Helmet headers, scenario endpoint, CORS origin rejection (`403`), per-IP rate limiting (`429`), MIME/base64 validation (`400`), end-to-end triage (`200`) | `npm test` |
-| UI & WCAG Accessibility (`src/App.test.tsx`) | Interactive tab keyboard navigation (`ArrowRight`), checkbox state, modal `Escape` handling, and `axe-core` audit (0 violations) | `npm test` |
-| Static Analysis & Types | Strict TypeScript (`noEmit`) and ESLint with `eslint-plugin-jsx-a11y` | `npm run typecheck && npm run lint` |
+| Express API & Security (`server/index.test.ts`) | 9 tests: Helmet CSP/referrer headers, scenario `Cache-Control`, CORS rejection (`403`), rate limiting (`429`), MIME/base64 guards (`400`), `X-Cache` HIT/MISS/bypass, key format check | `npm test` |
+| UI & WCAG Accessibility (`src/App.test.tsx`) | Interactive tab keyboard navigation (`ArrowRight`), checkbox state, lazy modal `Escape` handling, and `axe-core` audit (0 violations) | `npm test` |
+| Static Analysis & Types | Strict TypeScript (`noEmit`) and ESLint (`eslint-plugin-jsx-a11y`, complexity rules, `--max-warnings=0`) | `npm run typecheck && npm run lint` |
 
 ### Cross-viewport layout matrix
 
-Verified via `100x shots --matrix all` across 15 viewports (from 280px narrow foldables and 390px mobile to 1920px desktop) and 4 interactive states (60 renders, 14,190 DOM elements checked): **0 broken elements, 0 weak elements, 0 info warnings**.
+Verified via `100x shots --matrix all` across 15 viewports (from 280px narrow foldables and 390px mobile to 3440px ultrawide) and 5 interactive states (75 renders, 18,540 DOM elements checked): **0 broken elements, 0 weak elements, 0 info warnings**.
 
 ## Security and accessibility
 
-- **Security:** Helmet CSP (`default-src 'self'`, `x-powered-by` disabled), strict `ALLOWED_ORIGINS` + same-host CORS enforcement (`403` on untrusted origins), `trust proxy` enabled for Cloud Run IP isolation, bounded sliding-window rate limiter (`429` above 60 req/min per IP), Zod input validation, strict attachment MIME allowlist, decoded base64 byte-size verification (1.5 MB per file, 4 MB total), XML control-char stripping, and session-only BYOK key storage (`sessionStorage`, never persisted or committed).
-- **Accessibility (WCAG 2.2 AA):** Skip-to-workbench link with safe-area support, semantic landmarks (`<header>`, `<main>`, `<footer>`), ARIA tablist with `ArrowLeft`/`ArrowRight`/`Home`/`End` focus movement, `tabIndex={0}` on scrollable code panels, modal `Escape` and `Tab` focus trapping with focus restoration, `44x44px` minimum touch targets on all controls and checklist rows, `>= 3:1` non-text input/checkbox border contrast, `>= 4.5:1` text contrast across both themes, and `prefers-reduced-motion` support.
+- **Security:** Helmet CSP (`default-src 'self'`, `Referrer-Policy: no-referrer`, `x-powered-by` disabled), gzip/brotli compression (`compression`), strict `ALLOWED_ORIGINS` + same-host CORS enforcement (`403` on untrusted origins), `trust proxy` enabled for Cloud Run IP isolation, bounded sliding-window rate limiter (`429` above 60 req/min per IP), bounded LRU+TTL response caching with SHA-256 secret fingerprinting, Zod input validation, strict attachment MIME allowlist, decoded base64 byte-size verification (1.5 MB per file, 4 MB total), XML control-char stripping, and session-only BYOK key storage (`sessionStorage`, never persisted or committed).
+- **Accessibility (WCAG 2.2 AA):** Skip-to-workbench link with safe-area support, semantic landmarks (`<header>`, `<main>`, `<footer>`), ARIA tablist with `ArrowLeft`/`ArrowRight`/`Home`/`End` focus movement, `tabIndex={0}` on scrollable code panels, lazy-loaded modal `Escape` and `Tab` focus trapping with focus restoration, `44x44px` minimum touch targets on all controls and checklist rows, `>= 3:1` non-text input/checkbox border contrast, `>= 4.5:1` text contrast across both themes, and `prefers-reduced-motion` support.
 
 ## Built with
 
@@ -166,7 +171,7 @@ Verified via `100x shots --matrix all` across 15 viewports (from 280px narrow fo
 | React 19 + TypeScript + Vite | Split-screen triage workbench with strict type checking |
 | Tailwind CSS v4 + CSS Tokens | Dual visual worlds (`Field Daylight` and `Night Dispatch`) |
 | Lucide React | Uniform-stroke SVG iconography (zero emoji UI chrome) |
-| Node.js 22 + Express 5 | Unified API and production static asset server (`PORT=8080` Cloud Run ready) |
+| Node.js 22 + Express 5 | Unified API and compressed static asset server (`PORT=8080` Cloud Run ready, LRU response caching, immutable `/assets/` cache headers) |
 | Google Gemini SDK (`@google/genai`) | Multimodal structured extraction (`gemini-3.5-flash-lite`) with Zod validation |
 | Helmet + CORS + Zod | Security headers, origin allowlist, rate limiting, and payload validation |
 | Vitest + Supertest + axe-core | Unit, API security, and automated WCAG accessibility testing |
@@ -239,9 +244,9 @@ gcloud run deploy relay-triage-bridge \
 
 ```text
 src/core/             Pure types, safety gate, FHIR/CAP adapters, fallback extractor, scenarios, core tests
-src/components/       IntakeBench, ActionBridge, SystemPayloadsPanel, SettingsDrawer
-src/App.tsx           Workbench state, AbortController race guard, dual-theme switcher
-server/               Express API, Gemini multimodal extractor, Zod/CORS/rate-limit middleware, API tests
+src/components/       IntakeBench, ActionBridge, SystemPayloadsPanel, CodePayloadViewer, SettingsDrawer (lazy)
+src/App.tsx           Workbench state, AbortController race guard, memoized callbacks, dual-theme switcher
+server/               Express API, LRU+TTL cache, Gemini multimodal extractor, compression, security middleware, API tests
 verify/               Formal property checker (check.mjs), ledger.tsv, history.tsv, mutation proofs
 docs/screenshots/     Desktop and mobile verification captures
 .github/workflows/    CI pipeline (typecheck, lint, test, verify:properties, build)

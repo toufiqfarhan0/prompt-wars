@@ -226,6 +226,98 @@ export interface GeminiClientLike {
   };
 }
 
+type GeminiPart = { text: string } | { inlineData: { mimeType: string; data: string } };
+
+function buildGeminiParts(bundle: SignalBundle): GeminiPart[] {
+  const parts: GeminiPart[] = [
+    {
+      text: [
+        `RAW TEXT INPUT:\n${bundle.rawText || '(none)'}`,
+        `VOICE TRANSCRIPT:\n${bundle.voiceTranscript || '(none)'}`,
+        `TELEMETRY / WEATHER / TRAFFIC / BULLETIN FEED:\n${bundle.telemetryFeed || '(none)'}`,
+        bundle.attachments.length > 0
+          ? `ATTACHMENTS METADATA & OCR:\n${bundle.attachments
+              .map((a) => `- ${a.name} (${a.mimeType}): ${a.extractedText ?? 'binary attachment'}`)
+              .join('\n')}`
+          : 'ATTACHMENTS: (none)',
+      ].join('\n\n'),
+    },
+  ];
+
+  for (const att of bundle.attachments) {
+    const isSupportedInline =
+      att.kind === 'image' || att.kind === 'audio' || att.mimeType === 'application/pdf';
+    if (att.base64Data && isSupportedInline) {
+      parts.push({
+        inlineData: {
+          mimeType: att.mimeType,
+          data: att.base64Data,
+        },
+      });
+    }
+  }
+
+  return parts;
+}
+
+function summarizeGeminiFailure(err: unknown): string {
+  const rawMsg = err instanceof Error ? err.message : 'Gemini request failed';
+  if (/503|UNAVAILABLE/i.test(rawMsg)) {
+    return 'Gemini temporarily at high demand (HTTP 503)';
+  }
+  if (/429|RESOURCE_EXHAUSTED/i.test(rawMsg)) {
+    return 'Gemini rate limit reached (HTTP 429)';
+  }
+  if (/timeout|abort/i.test(rawMsg)) {
+    return 'Gemini response timed out (28s)';
+  }
+  if (err instanceof z.ZodError || err instanceof SyntaxError) {
+    return 'Gemini returned malformed structured JSON';
+  }
+  return 'Gemini API unavailable';
+}
+
+async function generateWithRetry(
+  ai: GeminiClientLike,
+  model: string,
+  parts: GeminiPart[]
+): Promise<{ text?: string }> {
+  const invokeOnce = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('Gemini extraction timeout (28s)')), 28_000);
+    try {
+      return await ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts }],
+        config: {
+          systemInstruction: EXTRACTION_SYSTEM_PROMPT,
+          responseMimeType: 'application/json',
+          responseSchema: EXTRACTION_RESPONSE_SCHEMA,
+          temperature: 0.1,
+          abortSignal: controller.signal,
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    return await invokeOnce();
+  } catch (firstErr) {
+    const msg = firstErr instanceof Error ? firstErr.message : '';
+    if (!/503|429|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(msg)) {
+      throw firstErr;
+    }
+    await new Promise((r) => setTimeout(r, 600));
+    return invokeOnce();
+  }
+}
+
+/**
+ * Extracts structured clinical/disaster entities via Gemini structured output
+ * and falls back cleanly to the deterministic local extractor on outage or missing key.
+ */
 export async function extractWithGeminiOrFallback(
   bundle: SignalBundle,
   options: {
@@ -248,64 +340,8 @@ export async function extractWithGeminiOrFallback(
       ? options.clientFactory(apiKey)
       : (new GoogleGenAI({ apiKey }) as unknown as GeminiClientLike);
 
-    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
-      {
-        text: [
-          `RAW TEXT INPUT:\n${bundle.rawText || '(none)'}`,
-          `VOICE TRANSCRIPT:\n${bundle.voiceTranscript || '(none)'}`,
-          `TELEMETRY / WEATHER / TRAFFIC / BULLETIN FEED:\n${bundle.telemetryFeed || '(none)'}`,
-          bundle.attachments.length > 0
-            ? `ATTACHMENTS METADATA & OCR:\n${bundle.attachments
-                .map((a) => `- ${a.name} (${a.mimeType}): ${a.extractedText ?? 'binary attachment'}`)
-                .join('\n')}`
-            : 'ATTACHMENTS: (none)',
-        ].join('\n\n'),
-      },
-    ];
-
-    for (const att of bundle.attachments) {
-      if (att.base64Data && (att.kind === 'image' || att.kind === 'audio' || att.mimeType === 'application/pdf')) {
-        parts.push({
-          inlineData: {
-            mimeType: att.mimeType,
-            data: att.base64Data,
-          },
-        });
-      }
-    }
-
-    const invokeOnce = async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new Error('Gemini extraction timeout (28s)')), 28_000);
-      try {
-        return await ai.models.generateContent({
-          model,
-          contents: [{ role: 'user', parts }],
-          config: {
-            systemInstruction: EXTRACTION_SYSTEM_PROMPT,
-            responseMimeType: 'application/json',
-            responseSchema: EXTRACTION_RESPONSE_SCHEMA,
-            temperature: 0.1,
-            abortSignal: controller.signal,
-          },
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-
-    let response: { text?: string };
-    try {
-      response = await invokeOnce();
-    } catch (firstErr) {
-      const msg = firstErr instanceof Error ? firstErr.message : '';
-      if (/503|429|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(msg)) {
-        await new Promise((r) => setTimeout(r, 600));
-        response = await invokeOnce();
-      } else {
-        throw firstErr;
-      }
-    }
+    const parts = buildGeminiParts(bundle);
+    const response = await generateWithRetry(ai, model, parts);
 
     const text = response.text;
     if (!text) {
@@ -319,16 +355,7 @@ export async function extractWithGeminiOrFallback(
       engineMode: model,
     };
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : 'Gemini request failed';
-    const cleanSummary = /503|UNAVAILABLE/i.test(rawMsg)
-      ? 'Gemini temporarily at high demand (HTTP 503)'
-      : /429|RESOURCE_EXHAUSTED/i.test(rawMsg)
-        ? 'Gemini rate limit reached (HTTP 429)'
-        : /timeout|abort/i.test(rawMsg)
-          ? 'Gemini response timed out (28s)'
-          : err instanceof z.ZodError || err instanceof SyntaxError
-            ? 'Gemini returned malformed structured JSON'
-            : 'Gemini API unavailable';
+    const cleanSummary = summarizeGeminiFailure(err);
     return {
       extracted: extractSignalsDeterministically(bundle),
       engineMode: 'deterministic-fallback',

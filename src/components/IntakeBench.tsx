@@ -9,7 +9,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { PresetScenario } from '../core/scenarios.js';
 import type { SignalAttachment, SignalBundle } from '../core/types.js';
 
@@ -62,7 +62,11 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-export function IntakeBench({
+/**
+ * Multimodal signal capture workbench supporting text notes, Web Speech voice dictation,
+ * regulatory/sensor telemetry feeds, and image/audio/document attachments.
+ */
+export const IntakeBench = memo(function IntakeBench({
   scenarios,
   activeScenarioId,
   bundle,
@@ -237,7 +241,7 @@ export function IntakeBench({
         <span className="block text-xs font-semibold" style={{ color: 'var(--ink-muted)' }}>
           Instant Societal Scenarios
         </span>
-        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div role="group" aria-label="Preset societal scenarios" className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
           {scenarios.map((sc) => {
             const isActive = activeScenarioId === sc.id;
             return (
@@ -451,4 +455,4 @@ export function IntakeBench({
       </div>
     </section>
   );
-}
+});

@@ -11,12 +11,13 @@
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist-server/server/index.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "lint": "eslint src server",
+    "lint": "eslint src server --max-warnings=0",
     "test": "vitest run",
     "verify:properties": "node --experimental-strip-types verify/check.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
+    "compression": "^1.8.2",
     "cors": "^2.8.5",
     "express": "^5.0.0",
     "helmet": "^8.0.0",
@@ -28,6 +29,7 @@
   "devDependencies": {
     "@eslint/js": "^9.22.0",
     "@tailwindcss/vite": "^4.0.0",
+    "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.13.0",
